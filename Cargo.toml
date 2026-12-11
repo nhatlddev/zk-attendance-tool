@@ -1,0 +1,24 @@
+[workspace]
+members = ["crates/zk-core", "crates/zk-app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+chrono = "0.4"
+csv = "1.4"
+eframe = "0.32"
+egui_extras = "0.32"
+local-ip-address = "0.6"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zk-core = { path = "crates/zk-core" }
+zkteco = "1.0.0"
+
+[profile.release]
+opt-level = 2

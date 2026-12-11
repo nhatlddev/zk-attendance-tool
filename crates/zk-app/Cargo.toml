@@ -1,0 +1,20 @@
+[package]
+name = "zk-app"
+description = "Desktop GUI (egui) for scanning and tracing ZKTeco attendance devices"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "zk-attendance-tool"
+path = "src/main.rs"
+
+[dependencies]
+chrono.workspace = true
+eframe.workspace = true
+egui_extras.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zk-core.workspace = true

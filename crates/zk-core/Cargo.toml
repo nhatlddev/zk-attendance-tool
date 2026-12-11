@@ -1,0 +1,15 @@
+[package]
+name = "zk-core"
+description = "Domain logic for ZKTeco attendance devices: LAN scan, device session, history, live capture, storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+csv.workspace = true
+local-ip-address.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zkteco.workspace = true
