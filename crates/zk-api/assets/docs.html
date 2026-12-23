@@ -23,7 +23,7 @@
   a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
   code { background:var(--chip); padding:1px 6px; border-radius:6px;
     font:13px ui-monospace,Consolas,monospace; }
-  .layout { display:grid; grid-template-columns:290px minmax(0,1fr); max-width:1440px; margin:0 auto; }
+  .layout { display:grid; grid-template-columns:clamp(260px,18vw,340px) minmax(0,1fr); width:100%; }
   aside { position:sticky; top:0; height:100vh; overflow:auto; padding:22px 18px;
     border-right:1px solid var(--border); background:var(--surface); }
   aside h1 { font-size:22px; margin:0 0 2px; }
@@ -41,7 +41,7 @@
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%;
     background:#b8c0cb; margin-right:6px; }
   .dot.ok { background:var(--ok); } .dot.err { background:var(--err); }
-  main { padding:26px 34px 60px; min-width:0; }
+  main { padding:26px clamp(24px,3vw,56px) 60px; min-width:0; width:100%; }
   section { scroll-margin-top:18px; margin-bottom:38px; }
   h2 { font-size:21px; margin:0 0 10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   h3 { font-size:16px; margin:18px 0 6px; } h4 { font-size:14px; margin:16px 0 6px; }
@@ -50,7 +50,7 @@
     padding:4px 8px; border-radius:6px; letter-spacing:.04em; }
   .method.get { background:var(--get); } .method.post { background:var(--post); }
   .path { font:600 16px ui-monospace,Consolas,monospace; }
-  .endpoint-grid { display:grid; grid-template-columns:minmax(0,1fr) 430px; gap:22px; align-items:start; }
+  .endpoint-grid { display:grid; grid-template-columns:minmax(0,1fr) clamp(430px,34vw,620px); gap:22px; align-items:start; }
   .trycard { position:sticky; top:18px; background:var(--surface);
     border:1px solid var(--border); border-radius:var(--radius); padding:16px; }
   .fields { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:14px; }
