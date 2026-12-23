@@ -21,7 +21,10 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 ├─ crates/
 │  ├─ zk-core/   # domain layer — NO GUI dependency
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
-│  │   scan.rs  · session.rs  · store.rs        (7 unit tests)
+│  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
+│  ├─ zk-api/    # localhost HTTP/JSON API  (lib `zk_api` + bin `zk-api`, 22 tests)
+│  │   main.rs  · lib.rs  · config.rs  · error.rs
+│  │   http/  · application/  · ports/  · infrastructure/
 │  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
        main.rs · fonts.rs · theme.rs · state.rs
        i18n/{mod,vi,en,zh_cn,zh_tw}.rs          (5 unit tests)
@@ -30,6 +33,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 
 - **Domain layer (`zk-core`)** has zero GUI dependencies; communicates via `mpsc` channels sending `WorkerEvent` to the UI.
 - **UI layer (`zk-app`)** uses `eframe`/`egui` 0.32; loads Segoe UI + Microsoft YaHei / JhengHei / SimSun for CJK glyphs.
+- **API layer (`zk-api`)** is layered `http → application → ports ← infrastructure`; see [docs/architecture.md](docs/architecture.md) for the crate map, dependency rules, and how to add an endpoint.
 
 ## Requirements
 
@@ -42,11 +46,48 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 ```powershell
 git clone <your-repo>
 cd zk-attendance-tool
-cargo run --release          # launch the desktop app
-cargo test --workspace       # 12 tests (5 i18n + 7 core)
+cargo run --release -p zk-app   # launch the desktop app
+cargo test --workspace          # 35 tests (5 i18n + 8 core + 22 api)
 ```
 
-Default IP range is `192.168.1.0/24`; change it in the toolbar and click **Scan devices**.
+Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan devices**.
+
+## HTTP API (zk-api)
+
+`zk-api` is a small HTTP/JSON server over `zk-core` for integrating with HR /
+payroll software. It has no extra dependencies beyond the workspace crates.
+
+```powershell
+cargo run -p zk-api            # listens on http://127.0.0.1:8787
+```
+
+Attendance data is personnel data, so the API binds **localhost only** by
+default. Environment variables:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. A non-loopback address is refused unless `ZK_API_TOKEN` is set. |
+| `ZK_API_TOKEN` | *(unset)* | When set, every request must carry this value in the `X-Api-Key` header. |
+| `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
+
+Endpoints (all responses are JSON; errors are `{"error": "..."}` with a
+matching HTTP status — 400 invalid input, 401 missing/invalid API key,
+404 unknown path, 405 wrong method, 502 device failure, 504 device timeout):
+
+| Endpoint | Description |
+|----------|-------------|
+| `GET /health` | `{"status":"ok","version":"..."}` |
+| `POST /api/v1/devices/probe` | Body `{"ip":"192.168.1.201","port":4370}` (`port` optional) → device info + user list |
+| `GET /api/v1/devices?range=192.168.1.0/24` | Scan a range (CIDR / interval / list, max 4 096 hosts; `range` defaults to the configured scan range, optional `port`) → devices found |
+| `GET /api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23` | Attendance history of one device; `from`/`to` accept `YYYY-MM-DD` (whole day) or `YYYY-MM-DD HH:MM:SS`, optional `port` |
+
+```powershell
+curl http://127.0.0.1:8787/health
+curl -X POST http://127.0.0.1:8787/api/v1/devices/probe -H "Content-Type: application/json" -d "{\"ip\":\"192.168.1.201\"}"
+curl "http://127.0.0.1:8787/api/v1/devices?range=192.168.1.0/24"
+curl "http://127.0.0.1:8787/api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23"
+# With ZK_API_TOKEN set, add:  -H "X-Api-Key: <your-token>"
+```
 
 ## Language Support
 
@@ -64,7 +105,7 @@ All UI strings, log templates, and data labels are **compile-time checked** — 
 Settings are persisted in `data/state.json` (next to the exe on Windows, or `%APPDATA%/zk-attendance-tool`):
 
 ```toml
-range = "192.168.1.0/24"     # scan range
+range = "172.16.1.0/24"     # scan range
 port = 4370                 # ZKTeco port
 password = 0                # device password (0 = none)
 timeout_ms = 20000          # socket timeout

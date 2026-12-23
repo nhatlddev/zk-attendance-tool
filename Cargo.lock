@@ -4460,6 +4460,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zk-api"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "zk-core",
+]
+
+[[package]]
 name = "zk-app"
 version = "0.2.0"
 dependencies = [
