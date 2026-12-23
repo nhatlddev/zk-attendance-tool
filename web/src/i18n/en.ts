@@ -117,6 +117,19 @@ export default {
     "restoreConfirm": "Restore this backup? The entire current database — including accounts and sessions — will be replaced. This cannot be undone.",
     "restoreDone": "Database restored. Please log in again.",
     "restoreSelectFile": "Choose a backup file first.",
+    "welcomeBack": "Welcome back",
+    "overviewSub": "Today's attendance at a glance.",
+    "devicesSub": "Known terminals, their status and sync.",
+    "liveSub": "Watch punches the moment employees clock in.",
+    "attendanceSub": "Search records, monthly summaries and report exports.",
+    "employeesSub": "Employees synced from the terminals.",
+    "adminSub": "Accounts, API keys, backup and system audit log.",
+    "statDevicesAllOnline": "All devices are online",
+    "statDevicesOffline": "{n} device(s) offline",
+    "statEmployeesSub": "Synced from terminals",
+    "statTodaySub": "Punches recorded today",
+    "statMonthSub": "Punches recorded this month",
+    "active": "active",
     "overviewHint": "Live counters from stored data. Scan or sync devices to populate."
   },
   "docs": {
@@ -262,6 +275,7 @@ export default {
     "workflow_s3_h": "3. Download attendance per period"
   },
   "common": {
+    "language": "Language",
     "theme": "Theme",
     "dark": "Dark",
     "light": "Light",

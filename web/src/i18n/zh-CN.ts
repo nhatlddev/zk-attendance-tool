@@ -117,6 +117,19 @@ export default {
     "restoreConfirm": "确定恢复此备份吗？当前整个数据库——包括账户和会话——都将被替换。此操作无法撤销。",
     "restoreDone": "数据库已恢复，请重新登录。",
     "restoreSelectFile": "请先选择备份文件。",
+    "welcomeBack": "欢迎回来",
+    "overviewSub": "今日考勤一目了然。",
+    "devicesSub": "已知考勤机、状态与同步。",
+    "liveSub": "员工打卡时实时查看记录。",
+    "attendanceSub": "查询记录、月度汇总与导出报表。",
+    "employeesSub": "从考勤机同步的员工名单。",
+    "adminSub": "账户、API 密钥、备份与系统审计日志。",
+    "statDevicesAllOnline": "所有设备均在线",
+    "statDevicesOffline": "{n} 台设备离线",
+    "statEmployeesSub": "已从考勤机同步",
+    "statTodaySub": "今日打卡次数",
+    "statMonthSub": "本月打卡次数",
+    "active": "有效",
     "overviewHint": "来自已存储数据的实时计数。扫描或同步设备以填充数据。"
   },
   "docs": {
@@ -262,6 +275,7 @@ export default {
     "workflow_s3_h": "3. 按周期下载考勤"
   },
   "common": {
+    "language": "语言",
     "theme": "主题",
     "dark": "深色",
     "light": "浅色",

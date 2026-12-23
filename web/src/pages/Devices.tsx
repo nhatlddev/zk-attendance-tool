@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Input, Modal, Space, Table, Typography, App } from 'antd';
-import { ReloadOutlined, SearchOutlined, SyncOutlined } from '@ant-design/icons';
+import { ApiOutlined, DesktopOutlined, HistoryOutlined, RadarChartOutlined, ReloadOutlined, SyncOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import PageHeader from '../components/PageHeader';
 import { api, qs } from '../api/client'; import type { StatusEvent, StoredDevice, SyncResult } from '../api/types';
 import { useI18n } from '../i18n'; import { useAuth } from '../auth/AuthContext'; import StatusTag from '../components/StatusTag';
 export default function Devices({ goLive }: { goLive: (ip: string) => void }) {
@@ -15,14 +16,14 @@ export default function Devices({ goLive }: { goLive: (ip: string) => void }) {
     return t('syncResult', { ok: d.results.filter((r) => r.ok).length, total: d.results.length, stored: d.results.reduce((s, r) => s + r.stored, 0) }); });
   const probe = (r: StoredDevice) => act(async () => { await api('/api/v1/devices/probe', { method: 'POST', body: JSON.stringify({ ip: r.ip, port: r.port }) }); return t('done'); });
   const showHistory = async (r: StoredDevice) => { const d = await api<{ events: StatusEvent[] }>(`/api/v1/stored/devices/${r.ip}/status-history${qs({ port: r.port, limit: 50 })}`); setHistory(d.events); };
-  return <Card><Space direction="vertical" style={{ width: '100%' }} size="middle">
+  return <><PageHeader icon={<DesktopOutlined />} title={t('navDevices')} subtitle={t('devicesSub')} /><Card><Space direction="vertical" style={{ width: '100%' }} size="middle">
     <Space wrap>
       <Button icon={<ReloadOutlined />} onClick={() => void load()}>{t('refresh')}</Button>
       {admin && <><Input value={range} onChange={(e) => setRange(e.target.value)} style={{ width: 200 }} aria-label={t('scanRange')} />
-        <Button type="primary" icon={<SearchOutlined />} loading={loading} onClick={() => void scan()}>{t('scan')}</Button>
+        <Button type="primary" icon={<RadarChartOutlined />} loading={loading} onClick={() => void scan()}>{t('scan')}</Button>
         <Button icon={<SyncOutlined />} loading={loading} onClick={() => void sync()}>{t('syncAll')}</Button></>}
     </Space>
-    <Table rowKey={(r) => `${r.ip}:${r.port}`} loading={loading} dataSource={rows} pagination={false} scroll={{ x: 1000 }}
+    <Table rowKey={(r) => `${r.ip}:${r.port}`} loading={loading} dataSource={rows} pagination={false} locale={{ emptyText: t('noData') }} scroll={{ x: 1000 }}
       columns={[
         { title: t('colDevice'), render: (_: unknown, r: StoredDevice) => `${r.ip}:${r.port}` },
         { title: t('colName'), dataIndex: 'name' }, { title: t('colModel'), dataIndex: 'model' },
@@ -30,10 +31,10 @@ export default function Devices({ goLive }: { goLive: (ip: string) => void }) {
         { title: t('colLastSeen'), dataIndex: 'last_seen' }, { title: t('colLastSync'), dataIndex: 'last_sync_at' },
         { title: t('colLastError'), dataIndex: 'last_error', ellipsis: true },
         { title: t('colActions'), render: (_: unknown, r: StoredDevice) => <Space>
-          {admin && <Button size="small" onClick={() => void probe(r)}>{t('probe')}</Button>}
-          {admin && <Button size="small" onClick={() => void sync({ ip: r.ip, port: r.port })}>{t('syncNow')}</Button>}
-          <Button size="small" onClick={() => goLive(r.ip)}>{t('trace')}</Button>
-          <Button size="small" onClick={() => void showHistory(r)}>{t('history')}</Button></Space> },
+          {admin && <Button size="small" icon={<ApiOutlined />} onClick={() => void probe(r)}>{t('probe')}</Button>}
+          {admin && <Button size="small" icon={<SyncOutlined />} onClick={() => void sync({ ip: r.ip, port: r.port })}>{t('syncNow')}</Button>}
+          <Button size="small" icon={<ThunderboltOutlined />} onClick={() => goLive(r.ip)}>{t('trace')}</Button>
+          <Button size="small" icon={<HistoryOutlined />} onClick={() => void showHistory(r)}>{t('history')}</Button></Space> },
       ]} />
     <Modal open={history !== null} onCancel={() => setHistory(null)} footer={null} title={t('history')} width={720}>
       <Table rowKey="id" dataSource={history ?? []} pagination={false} size="small" columns={[
@@ -41,5 +42,5 @@ export default function Devices({ goLive }: { goLive: (ip: string) => void }) {
         { title: t('colDetail'), dataIndex: 'detail' }]} />
       {!history?.length && <Typography.Text type="secondary">{t('noData')}</Typography.Text>}
     </Modal>
-  </Space></Card>;
+  </Space></Card></>;
 }

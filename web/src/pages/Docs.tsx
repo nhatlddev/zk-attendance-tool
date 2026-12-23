@@ -1,4 +1,5 @@
 import { Anchor, Col, Row, Space, Typography } from 'antd';
+import { BookOutlined } from '@ant-design/icons';
 import { useI18n } from '../i18n';
 import DocsAuth from '../components/docs/DocsAuth';
 import { AuthSection, ConfigSection, ErrorsSection, IntegrationSection, OpenApiSection, OverviewSection, QuickstartSection, TroubleshootingSection, WorkflowSection } from '../components/docs/GuideSections';
@@ -12,7 +13,7 @@ export default function Docs() {
   return <Row gutter={[24, 24]}>
     <Col xs={24} lg={5}><div className="docs-anchor"><Anchor items={items} offsetTop={90} /></div></Col>
     <Col xs={24} lg={19}><Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <div><Typography.Title level={2} style={{ marginBottom: 0 }}>{td('title')}</Typography.Title>
+      <div><Typography.Title level={2} style={{ marginBottom: 0 }}><BookOutlined className="card-title-icon" />{td('title')}</Typography.Title>
       <Typography.Paragraph type="secondary">{td('subtitle')}</Typography.Paragraph></div>
       <DocsAuth />
       <OverviewSection /><QuickstartSection /><ConfigSection /><AuthSection /><WorkflowSection />

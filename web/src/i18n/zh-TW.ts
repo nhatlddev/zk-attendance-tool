@@ -117,6 +117,19 @@ export default {
     "restoreConfirm": "確定還原此備份嗎？目前整個資料庫——包括帳戶和工作階段——都將被取代。此操作無法復原。",
     "restoreDone": "資料庫已還原，請重新登入。",
     "restoreSelectFile": "請先選擇備份檔案。",
+    "welcomeBack": "歡迎回來",
+    "overviewSub": "今日出勤一目了然。",
+    "devicesSub": "已知打卡機、狀態與同步。",
+    "liveSub": "員工打卡時即時查看紀錄。",
+    "attendanceSub": "查詢紀錄、月度彙總與匯出報表。",
+    "employeesSub": "從打卡機同步的員工名單。",
+    "adminSub": "帳戶、API 金鑰、備份與系統稽核日誌。",
+    "statDevicesAllOnline": "所有裝置均在線",
+    "statDevicesOffline": "{n} 台裝置離線",
+    "statEmployeesSub": "已從打卡機同步",
+    "statTodaySub": "今日打卡次數",
+    "statMonthSub": "本月打卡次數",
+    "active": "有效",
     "overviewHint": "來自已儲存資料的即時計數。掃描或同步設備以填入資料。"
   },
   "docs": {
@@ -262,6 +275,7 @@ export default {
     "workflow_s3_h": "3. 依週期下載考勤"
   },
   "common": {
+    "language": "語言",
     "theme": "主題",
     "dark": "深色",
     "light": "淺色",

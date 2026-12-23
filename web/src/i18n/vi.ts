@@ -117,6 +117,19 @@ export default {
     "restoreConfirm": "Khôi phục bản sao lưu này? Toàn bộ cơ sở dữ liệu hiện tại — gồm tài khoản và phiên đăng nhập — sẽ bị thay thế. Không thể hoàn tác.",
     "restoreDone": "Đã khôi phục cơ sở dữ liệu. Vui lòng đăng nhập lại.",
     "restoreSelectFile": "Hãy chọn file sao lưu trước.",
+    "welcomeBack": "Chào mừng trở lại",
+    "overviewSub": "Tình hình chấm công hôm nay trong nháy mắt.",
+    "devicesSub": "Máy chấm công đã biết, trạng thái và đồng bộ.",
+    "liveSub": "Xem lượt chấm công ngay khi nhân viên quẹt máy.",
+    "attendanceSub": "Tra cứu bản ghi, tổng hợp tháng và xuất báo cáo.",
+    "employeesSub": "Danh sách nhân viên đồng bộ từ các máy.",
+    "adminSub": "Tài khoản, API key, sao lưu và nhật ký hệ thống.",
+    "statDevicesAllOnline": "Tất cả thiết bị đang online",
+    "statDevicesOffline": "{n} thiết bị đang offline",
+    "statEmployeesSub": "Đồng bộ từ máy chấm công",
+    "statTodaySub": "Lượt chấm trong ngày hôm nay",
+    "statMonthSub": "Lượt chấm trong tháng này",
+    "active": "đang hoạt động",
     "overviewHint": "Số liệu trực tiếp từ dữ liệu đã lưu. Quét hoặc đồng bộ thiết bị để có dữ liệu."
   },
   "docs": {
@@ -262,6 +275,7 @@ export default {
     "workflow_s3_h": "3. Tải chấm công theo kỳ"
   },
   "common": {
+    "language": "Ngôn ngữ",
     "theme": "Giao diện",
     "dark": "Tối",
     "light": "Sáng",

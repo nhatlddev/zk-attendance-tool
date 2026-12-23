@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, Input, InputNumber, List, Select, Space, Typography, App } from 'antd';
-import { PlayCircleOutlined, StopOutlined } from '@ant-design/icons';
+import { DesktopOutlined, PlayCircleOutlined, StopOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import PageHeader from './PageHeader';
 import { api, authHeaders, qs } from '../api/client'; import type { StoredDevice } from '../api/types'; import { useI18n } from '../i18n';
 interface Ev { kind: string; text: string }
-export default function LiveFeed({ initialIp = '' }: { initialIp?: string }) {
+export default function LiveFeed({ initialIp = '', embedded = false }: { initialIp?: string; embedded?: boolean }) {
   const { t } = useI18n(); const { message } = App.useApp();
   const [devices, setDevices] = useState<StoredDevice[]>([]); const [ip, setIp] = useState(initialIp);
   const [port, setPort] = useState(4370); const [state, setState] = useState('liveIdle'); const [events, setEvents] = useState<Ev[]>([]);
@@ -25,11 +26,11 @@ export default function LiveFeed({ initialIp = '' }: { initialIp?: string }) {
           } catch { /* heartbeat */ } } }
     } catch (e) { if (!ctrl.signal.aborted) { void message.error((e as Error).message); setState('liveStopped'); } }
   };
-  return <Card title={t('liveFeed')}>
+  return <>{!embedded && <PageHeader icon={<ThunderboltOutlined />} title={t('navLive')} subtitle={t('liveSub')} />}<Card title={<><ThunderboltOutlined className="card-title-icon" />{t('liveFeed')}</>}>
     <Space direction="vertical" style={{ width: '100%' }} size="middle">
       <Typography.Paragraph type="secondary">{t('liveHint')}</Typography.Paragraph>
       <Space wrap>
-        <Select placeholder={t('colDevice')} style={{ width: 220 }} allowClear onChange={(v?: string) => { if (v) { const [i, p] = v.split(':'); setIp(i); setPort(Number(p)); } }}
+        <Select suffixIcon={<DesktopOutlined />} placeholder={t('colDevice')} style={{ width: 220 }} allowClear onChange={(v?: string) => { if (v) { const [i, p] = v.split(':'); setIp(i); setPort(Number(p)); } }}
           options={devices.map((d) => ({ value: `${d.ip}:${d.port}`, label: `${d.name || d.ip} (${d.ip}:${d.port})` }))} />
         <Input placeholder={t('manualIp')} value={ip} onChange={(e) => setIp(e.target.value)} style={{ width: 180 }} />
         <InputNumber value={port} onChange={(v) => setPort(v || 4370)} min={1} max={65535} />
@@ -39,5 +40,5 @@ export default function LiveFeed({ initialIp = '' }: { initialIp?: string }) {
       </Space>
       <List bordered dataSource={events} locale={{ emptyText: t('noData') }} style={{ maxHeight: 420, overflow: 'auto' }}
         renderItem={(e) => <List.Item><Typography.Text code>{e.kind}</Typography.Text>&nbsp;<Typography.Text>{e.text}</Typography.Text></List.Item>} />
-    </Space></Card>;
+    </Space></Card></>;
 }
