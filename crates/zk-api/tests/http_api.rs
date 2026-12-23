@@ -9,7 +9,10 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use tower::ServiceExt;
 use zk_api::application::{AuthService, DeviceService};
 use zk_api::http::{build_router, AppState};
-use zk_api::ports::{AttendanceOutcome, DeviceGateway, GatewayError, ProbeOutcome, ScanOutcome};
+use zk_api::ports::{
+    AttendanceOutcome, DeviceGateway, GatewayError, LiveEvent, LiveSubscription, ProbeOutcome,
+    ScanOutcome,
+};
 use zk_core::model::{AttendanceRecord, DeviceInfo, RecordSource};
 use zk_store::Store;
 
@@ -68,6 +71,29 @@ impl DeviceGateway for StubGateway {
             elapsed_ms: 12,
             stopped: false,
         })
+    }
+
+    fn live(&self, _ip: &str, _port: u16) -> LiveSubscription {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let _ = tx.send(LiveEvent::State {
+                state: "active".to_string(),
+                detail: String::new(),
+            });
+            let mut punch = record("2026-12-23 08:01:00");
+            punch.source = RecordSource::Live;
+            let _ = tx.send(LiveEvent::Punch(punch));
+            while !worker_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let _ = tx.send(LiveEvent::State {
+                state: "stopped".to_string(),
+                detail: String::new(),
+            });
+        });
+        LiveSubscription::new(rx, stop)
     }
 
     fn attendance(&self, _ip: &str, _port: u16) -> Result<AttendanceOutcome, GatewayError> {
@@ -378,6 +404,7 @@ async fn docs_page_is_self_contained_html() {
         "probe",
         "devices",
         "attendance",
+        "live",
         "errors",
         "troubleshooting",
         "integration",
@@ -405,6 +432,10 @@ async fn docs_page_is_self_contained_html() {
         "/api/v1/auth/logout",
         "/api/v1/auth/me",
         "zk-session-token",
+        "live-start",
+        "live-stop",
+        "live-log",
+        "/api/v1/live",
     ] {
         assert!(html.contains(marker), "docs page missing {marker}");
     }
@@ -933,4 +964,149 @@ async fn audit_log_records_actions_without_secrets() {
     }
     assert!(!audit.text().contains("admin-password"));
     assert!(!audit.text().contains("zk_"));
+}
+
+// ---- Phase 2: live trace, sync, device status ----
+
+#[tokio::test]
+async fn live_sse_streams_state_and_punch_and_persists() {
+    use tokio_stream::StreamExt;
+    let app = app();
+    let admin = app.setup_admin().await;
+
+    let request = Request::builder()
+        .method("GET")
+        .uri("/api/v1/live?ip=192.168.1.201")
+        .header("Authorization", &admin)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
+        Some("text/event-stream")
+    );
+    let mut stream = response.into_body().into_data_stream();
+    let mut text = String::new();
+    for _ in 0..10 {
+        if text.contains("event: punch") {
+            break;
+        }
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+            .await
+            .expect("sse chunk within timeout")
+            .expect("stream open")
+            .expect("chunk ok");
+        text.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    assert!(text.contains("event: state"), "{text}");
+    assert!(text.contains("\"active\""), "{text}");
+    assert!(text.contains("event: punch"), "{text}");
+    assert!(text.contains("\"stored\":true"), "{text}");
+    drop(stream);
+
+    // The punch was persisted once, source=live, device online.
+    let stored = app
+        .call(
+            "GET",
+            "/api/v1/stored/attendance?ip=192.168.1.201",
+            "",
+            &[("Authorization", admin.as_str())],
+        )
+        .await;
+    assert_eq!(stored.json()["total"], 1);
+    assert_eq!(stored.json()["records"][0]["source"], "live");
+    let devices = app
+        .call(
+            "GET",
+            "/api/v1/stored/devices",
+            "",
+            &[("Authorization", admin.as_str())],
+        )
+        .await;
+    assert_eq!(devices.json()["devices"][0]["status"], "online");
+}
+
+#[tokio::test]
+async fn live_requires_auth_and_valid_ip() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let no_auth = app.get("/api/v1/live?ip=192.168.1.201").await;
+    assert_eq!(no_auth.status, StatusCode::UNAUTHORIZED);
+    let bad_ip = app
+        .call(
+            "GET",
+            "/api/v1/live?ip=banana",
+            "",
+            &[("Authorization", admin.as_str())],
+        )
+        .await;
+    assert_eq!(bad_ip.status, StatusCode::BAD_REQUEST);
+    let wrong_method = app
+        .call(
+            "POST",
+            "/api/v1/live?ip=192.168.1.201",
+            "",
+            &[("Authorization", admin.as_str())],
+        )
+        .await;
+    assert_eq!(wrong_method.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn sync_persists_recent_window_and_dedupes() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let headers = [("Authorization", admin.as_str())];
+    // Register the device, then sync all known devices.
+    app.call(
+        "POST",
+        "/api/v1/devices/probe",
+        r#"{"ip":"192.168.1.201"}"#,
+        &headers,
+    )
+    .await;
+    let first = app.call("POST", "/api/v1/devices/sync", "", &headers).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text());
+    let result = &first.json()["results"][0];
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["downloaded"], 3);
+    // Stub records are dated 2026-12-*; the 7-day window depends on the
+    // run date, so only assert stored <= downloaded here and dedup below.
+    let stored_first = result["stored"].as_u64().unwrap();
+    assert!(stored_first <= 3);
+
+    let second = app
+        .call(
+            "POST",
+            "/api/v1/devices/sync",
+            r#"{"ip":"192.168.1.201"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(second.json()["results"][0]["stored"], 0, "dedup on re-sync");
+
+    let status = app
+        .call("GET", "/api/v1/devices/sync/status", "", &headers)
+        .await;
+    assert_eq!(status.status, StatusCode::OK);
+    assert_eq!(status.json()["background_enabled"], false);
+    assert_eq!(status.json()["devices"][0]["running"], false);
+    assert!(status.json()["devices"][0]["last_finished_at"].is_string());
+
+    // Status history recorded the probe's online transition.
+    let history = app
+        .call(
+            "GET",
+            "/api/v1/stored/devices/192.168.1.201/status-history",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.text());
+    assert!(history.json()["total"].as_u64().unwrap() >= 1);
+    assert_eq!(history.json()["events"][0]["status"], "online");
 }

@@ -2,6 +2,10 @@
 //! attendance history, as blocking calls with adapter-owned deadlines.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::Arc;
+use std::time::Duration;
 
 use zk_core::model::{AttendanceRecord, DeviceInfo};
 
@@ -72,4 +76,54 @@ pub trait DeviceGateway: Send + Sync {
 
     /// Download the full attendance history of one terminal.
     fn attendance(&self, ip: &str, port: u16) -> Result<AttendanceOutcome, GatewayError>;
+
+    /// Start a realtime capture session on one terminal. The session
+    /// reconnects on failure until stopped.
+    fn live(&self, ip: &str, port: u16) -> LiveSubscription;
+}
+
+/// One realtime event from a live capture session.
+#[derive(Debug, Clone)]
+pub enum LiveEvent {
+    /// Capture state changed: `connecting` / `active` /
+    /// `reconnecting` / `stopped`.
+    State { state: String, detail: String },
+    /// Someone punched on the device.
+    Punch(AttendanceRecord),
+    /// Capture error (the session reconnects afterwards).
+    Error(String),
+}
+
+/// A running live capture: pull events with [`Self::recv_timeout`],
+/// end it with [`Self::stop`] (dropping also stops it).
+pub struct LiveSubscription {
+    rx: Receiver<LiveEvent>,
+    stop: Arc<AtomicBool>,
+}
+
+impl LiveSubscription {
+    pub fn new(rx: Receiver<LiveEvent>, stop: Arc<AtomicBool>) -> Self {
+        Self { rx, stop }
+    }
+
+    /// Next event, `None` on timeout or when the capture ended.
+    /// `ended` distinguishes the two: `(event, ended)`.
+    pub fn recv_timeout(&self, timeout: Duration) -> (Option<LiveEvent>, bool) {
+        match self.rx.recv_timeout(timeout) {
+            Ok(event) => (Some(event), false),
+            Err(RecvTimeoutError::Timeout) => (None, false),
+            Err(RecvTimeoutError::Disconnected) => (None, true),
+        }
+    }
+
+    /// Ask the capture worker to stop.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for LiveSubscription {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }

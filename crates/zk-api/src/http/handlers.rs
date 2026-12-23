@@ -29,6 +29,7 @@ use super::response::Response;
 use super::router::AppState;
 use crate::application::dto::{
     CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, ProbeRequest, StatusResponse,
+    SyncRequest,
 };
 use crate::application::Principal;
 use crate::error::ApiError;
@@ -455,4 +456,123 @@ fn parse_page(raw: Option<&str>, name: &str, default: u32) -> Result<u32, ApiErr
             Ok(value)
         }
     }
+}
+
+// ---- realtime trace + sync (Phase 2) ----
+
+/// `GET /api/v1/live?ip=&port=` — Server-Sent Events stream of state
+/// changes and punches from the shared per-device capture. Viewer and
+/// up (read-only). Browser `EventSource` cannot set headers, so
+/// clients authenticate via the session cookie or use fetch streaming
+/// with `Authorization: Bearer` (the docs page does the latter).
+pub async fn live(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> axum::response::Response {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use axum::response::IntoResponse;
+    use tokio_stream::wrappers::BroadcastStream;
+    use tokio_stream::StreamExt;
+
+    let result = (|| -> Result<_, ApiError> {
+        let principal = authenticate(&state, &headers)?;
+        require_method(&method, "GET")?;
+        let params = parse_query(query.as_deref().unwrap_or_default())?;
+        state.devices.subscribe_live(
+            &principal.actor,
+            param(&params, "ip"),
+            param(&params, "port"),
+        )
+    })();
+    match result {
+        Ok(receiver) => {
+            let stream = BroadcastStream::new(receiver).map(|item| {
+                let event = match item {
+                    Ok(event) => Event::default()
+                        .event(event.event)
+                        .data(event.data.to_string()),
+                    Err(_) => Event::default()
+                        .event("error")
+                        .data(r#"{"error":"subscriber lagged, events dropped"}"#),
+                };
+                Ok::<Event, std::convert::Infallible>(event)
+            });
+            Sse::new(stream)
+                .keep_alive(
+                    KeepAlive::new()
+                        .interval(std::time::Duration::from_secs(15))
+                        .text("heartbeat"),
+                )
+                .into_response()
+        }
+        Err(err) => Response::from_error(&err).into_response(),
+    }
+}
+
+/// `POST /api/v1/devices/sync` — sync one device (`{"ip":...}`) or
+/// every known device (empty body). Admin only.
+pub async fn sync_devices(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "POST")?;
+            let request: SyncRequest = if body.is_empty() {
+                SyncRequest::default()
+            } else {
+                parse_body(&body)?
+            };
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let result = blocking(move || devices.sync(&actor, request)).await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/devices/sync/status` — sync config + per-device state.
+pub async fn sync_status(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            Ok(Response::ok(state.devices.sync_status()?))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/stored/devices/{ip}/status-history?port=&limit=&offset=`
+pub async fn status_history(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Path(ip): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            Ok(Response::ok(state.devices.status_history(
+                &ip,
+                param(&params, "port"),
+                param(&params, "limit"),
+                param(&params, "offset"),
+            )?))
+        }
+        .await,
+    )
 }

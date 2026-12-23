@@ -21,6 +21,7 @@ use std::path::PathBuf;
 
 use zk_core::model::Settings;
 
+use crate::application::WebhookConfig;
 use crate::error::ApiError;
 
 /// Default listen address: localhost only.
@@ -52,6 +53,11 @@ pub struct ApiConfig {
     /// First-run admin bootstrap: when both are set and the users table
     /// is empty, this admin account is created at startup.
     pub admin_username: Option<String>,
+    /// Background sync interval seconds (`ZK_SYNC_INTERVAL_SECS`,
+    /// 0 = off, the default).
+    pub sync_interval_secs: u64,
+    /// Punch webhook target (`ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET`).
+    pub webhook: Option<WebhookConfig>,
     /// See `admin_username`.
     pub admin_password: Option<String>,
 }
@@ -102,6 +108,33 @@ impl ApiConfig {
             }
         }
 
+        let sync_interval_secs = match get("ZK_SYNC_INTERVAL_SECS") {
+            Some(raw) if !raw.trim().is_empty() => raw.trim().parse().map_err(|_| {
+                ApiError::Config("ZK_SYNC_INTERVAL_SECS must be a number of seconds".into())
+            })?,
+            _ => 0,
+        };
+
+        let webhook_url = get("ZK_WEBHOOK_URL").filter(|url| !url.trim().is_empty());
+        let webhook_secret = get("ZK_WEBHOOK_SECRET").filter(|secret| !secret.is_empty());
+        let webhook = match (webhook_url, webhook_secret) {
+            (Some(url), secret) => {
+                let url = url.trim().to_string();
+                if !url.starts_with("http://") && !url.starts_with("https://") {
+                    return Err(ApiError::Config(
+                        "ZK_WEBHOOK_URL must start with http:// or https://".into(),
+                    ));
+                }
+                Some(WebhookConfig { url, secret })
+            }
+            (None, Some(_)) => {
+                return Err(ApiError::Config(
+                    "ZK_WEBHOOK_SECRET requires ZK_WEBHOOK_URL".into(),
+                ))
+            }
+            (None, None) => None,
+        };
+
         Ok(Self {
             bind,
             token,
@@ -111,6 +144,8 @@ impl ApiConfig {
             db_path,
             admin_username,
             admin_password,
+            sync_interval_secs,
+            webhook,
         })
     }
 
@@ -229,6 +264,28 @@ mod tests {
         .unwrap();
         assert_eq!(config.admin_username.as_deref(), Some("admin"));
         assert_eq!(config.db_path, PathBuf::from("/tmp/zk.db"));
+    }
+
+    #[test]
+    fn sync_and_webhook_config_parse() {
+        let config = ApiConfig::from_lookup(lookup(&[])).unwrap();
+        assert_eq!(config.sync_interval_secs, 0);
+        assert!(config.webhook.is_none());
+
+        let config = ApiConfig::from_lookup(lookup(&[
+            ("ZK_SYNC_INTERVAL_SECS", "300"),
+            ("ZK_WEBHOOK_URL", "https://example.invalid/hook"),
+            ("ZK_WEBHOOK_SECRET", "shh"),
+        ]))
+        .unwrap();
+        assert_eq!(config.sync_interval_secs, 300);
+        let webhook = config.webhook.unwrap();
+        assert_eq!(webhook.url, "https://example.invalid/hook");
+        assert_eq!(webhook.secret.as_deref(), Some("shh"));
+
+        assert!(ApiConfig::from_lookup(lookup(&[("ZK_SYNC_INTERVAL_SECS", "soon")])).is_err());
+        assert!(ApiConfig::from_lookup(lookup(&[("ZK_WEBHOOK_URL", "ftp://x")])).is_err());
+        assert!(ApiConfig::from_lookup(lookup(&[("ZK_WEBHOOK_SECRET", "shh")])).is_err());
     }
 
     #[test]

@@ -64,6 +64,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/api-keys", any(handlers::api_keys))
         .route("/api/v1/api-keys/{id}", any(handlers::api_key_by_id))
         .route("/api/v1/audit-log", any(handlers::audit_log))
+        .route("/api/v1/live", any(handlers::live))
+        .route("/api/v1/devices/sync", any(handlers::sync_devices))
+        .route("/api/v1/devices/sync/status", any(handlers::sync_status))
+        .route(
+            "/api/v1/stored/devices/{ip}/status-history",
+            any(handlers::status_history),
+        )
         .fallback(handlers::unknown_path)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)

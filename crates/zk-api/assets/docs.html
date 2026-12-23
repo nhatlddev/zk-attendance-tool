@@ -145,7 +145,7 @@
     <div class="actions"><button id="check-health" type="button" data-i18n="checkConnection"></button>
     <span class="hint" id="auth-hint"></span></div>
   </div>
-  <nav class="side-block" id="toc"><a href="#overview" data-nav="overview" data-i18n="nav_overview"></a><a href="#quickstart" data-nav="quickstart" data-i18n="nav_quickstart"></a><a href="#config" data-nav="config" data-i18n="nav_config"></a><a href="#auth" data-nav="auth" data-i18n="nav_auth"></a><a href="#workflow" data-nav="workflow" data-i18n="nav_workflow"></a><a href="#health" data-nav="health" data-i18n="nav_health"></a><a href="#probe" data-nav="probe" data-i18n="nav_probe"></a><a href="#devices" data-nav="devices" data-i18n="nav_devices"></a><a href="#attendance" data-nav="attendance" data-i18n="nav_attendance"></a><a href="#errors" data-nav="errors" data-i18n="nav_errors"></a><a href="#troubleshooting" data-nav="troubleshooting" data-i18n="nav_troubleshooting"></a><a href="#integration" data-nav="integration" data-i18n="nav_integration"></a><a href="#openapi" data-nav="openapi" data-i18n="nav_openapi"></a></nav>
+  <nav class="side-block" id="toc"><a href="#overview" data-nav="overview" data-i18n="nav_overview"></a><a href="#quickstart" data-nav="quickstart" data-i18n="nav_quickstart"></a><a href="#config" data-nav="config" data-i18n="nav_config"></a><a href="#auth" data-nav="auth" data-i18n="nav_auth"></a><a href="#workflow" data-nav="workflow" data-i18n="nav_workflow"></a><a href="#health" data-nav="health" data-i18n="nav_health"></a><a href="#probe" data-nav="probe" data-i18n="nav_probe"></a><a href="#devices" data-nav="devices" data-i18n="nav_devices"></a><a href="#attendance" data-nav="attendance" data-i18n="nav_attendance"></a><a href="#live" data-nav="live" data-i18n="nav_live"></a><a href="#errors" data-nav="errors" data-i18n="nav_errors"></a><a href="#troubleshooting" data-nav="troubleshooting" data-i18n="nav_troubleshooting"></a><a href="#integration" data-nav="integration" data-i18n="nav_integration"></a><a href="#openapi" data-nav="openapi" data-i18n="nav_openapi"></a></nav>
 </aside>
 <main>
   <section id="overview">
@@ -170,7 +170,7 @@ cargo run -p zk-api</pre></div>
     <p data-i18n="config_p"></p>
     <div class="tablewrap"><table><thead><tr>
       <th data-i18n="col_var"></th><th data-i18n="col_default"></th><th data-i18n="col_desc"></th>
-    </tr></thead><tbody><tr><td><code>ZK_API_BIND</code></td><td><code>127.0.0.1:8787</code></td><td data-i18n-html="cfg_bind"></td></tr><tr><td><code>ZK_API_TOKEN</code></td><td>—</td><td data-i18n-html="cfg_token"></td></tr><tr><td><code>ZK_DEVICE_PASSWORD</code></td><td><code>0</code></td><td data-i18n-html="cfg_password"></td></tr><tr><td><code>ZK_API_DOCS</code></td><td><code>on</code></td><td data-i18n-html="cfg_docs"></td></tr><tr><td><code>ZK_DB_PATH</code></td><td><code>./zk-attendance.db</code></td><td data-i18n-html="cfg_db"></td></tr><tr><td><code>ZK_ADMIN_USERNAME</code> / <code>ZK_ADMIN_PASSWORD</code></td><td>—</td><td data-i18n-html="cfg_admin"></td></tr></tbody></table></div>
+    </tr></thead><tbody><tr><td><code>ZK_API_BIND</code></td><td><code>127.0.0.1:8787</code></td><td data-i18n-html="cfg_bind"></td></tr><tr><td><code>ZK_API_TOKEN</code></td><td>—</td><td data-i18n-html="cfg_token"></td></tr><tr><td><code>ZK_DEVICE_PASSWORD</code></td><td><code>0</code></td><td data-i18n-html="cfg_password"></td></tr><tr><td><code>ZK_API_DOCS</code></td><td><code>on</code></td><td data-i18n-html="cfg_docs"></td></tr><tr><td><code>ZK_DB_PATH</code></td><td><code>./zk-attendance.db</code></td><td data-i18n-html="cfg_db"></td></tr><tr><td><code>ZK_ADMIN_USERNAME</code> / <code>ZK_ADMIN_PASSWORD</code></td><td>—</td><td data-i18n-html="cfg_admin"></td></tr><tr><td><code>ZK_SYNC_INTERVAL_SECS</code></td><td><code>0</code></td><td data-i18n-html="cfg_sync"></td></tr><tr><td><code>ZK_WEBHOOK_URL</code> / <code>ZK_WEBHOOK_SECRET</code></td><td>—</td><td data-i18n-html="cfg_webhook"></td></tr></tbody></table></div>
     <div class="callout" data-i18n-html="config_security"></div>
   </section>
 
@@ -329,6 +329,29 @@ Content-Type: application/json
     </div>
   </section>
 
+  <section id="live">
+    <h2><span class="method get">GET</span><span class="path">/api/v1/live</span></h2>
+    <div class="endpoint-grid">
+      <div>
+        <p data-i18n-html="live_desc"></p>
+        <h4 data-i18n="notes_h"></h4><ul data-i18n-html="live_notes"></ul>
+        <h4 data-i18n="requestExample"></h4><div class="codeblock"><div class="label"><span></span><button class="copy-code" type="button" data-copy="live-req" data-i18n="copy">Copy</button></div><pre id="live-req">GET /api/v1/live?ip=192.168.1.201&amp;port=4370
+Accept: text/event-stream
+
+event: state
+data: {"device":{"ip":"192.168.1.201","port":4370},"state":"active","detail":""}
+
+event: punch
+data: {"device":{"ip":"192.168.1.201","port":4370},"record":{...},"stored":true}</pre></div>
+      </div>
+      <div class="trycard" id="live-card">
+        <div class="fields"><div class="field"><label>ip *</label><input id="live-ip" type="text" value="192.168.1.201" spellcheck="false"></div><div class="field"><label>port</label><input id="live-port" type="number" value="4370" spellcheck="false"></div></div>
+        <div class="actions"><button class="primary" id="live-start" type="button" data-i18n="live_start"></button><button id="live-stop" type="button" data-i18n="live_stop" disabled></button><span class="hint" id="live-status" data-i18n="live_idle"></span></div>
+        <div class="resp show"><div class="label"><span data-i18n="live_log"></span></div><pre id="live-log" style="max-height:320px"></pre></div>
+      </div>
+    </div>
+  </section>
+
   <section id="errors">
     <h2 data-i18n="errors_h"></h2>
     <p data-i18n-html="errors_p"></p>
@@ -459,6 +482,16 @@ const I18N = {
     "integration_p": "The same probe call four common ways. Replace the IP and token for your environment; drop the key header if the server has no token.",
     "language": "Language",
     "nav_attendance": "GET attendance",
+    "nav_live": "Live trace (SSE)",
+    "live_desc": "Realtime attendance trace as <b>Server-Sent Events</b>: <code>state</code> events (connecting/active/reconnecting/stopped), <code>punch</code> events as people clock in/out, <code>error</code> events, plus heartbeat comments. One capture per device is shared by all subscribers; punches are persisted (<code>source=live</code>, deduplicated) and can fire a signed webhook. Viewer role may watch.",
+    "live_notes": "<li>Browser <code>EventSource</code> cannot set headers: authenticate with the session cookie, or use fetch streaming with <code>Authorization: Bearer</code> like this page does.</li><li>Disconnecting the last subscriber stops the capture.</li><li><code>POST /api/v1/devices/sync</code> (admin) syncs one/all known devices now; <code>GET /api/v1/devices/sync/status</code> shows state. Background sync: <code>ZK_SYNC_INTERVAL_SECS</code>.</li><li>Device online/offline status and history: <code>GET /api/v1/stored/devices</code> and <code>GET /api/v1/stored/devices/{ip}/status-history</code>.</li>",
+    "live_start": "Start trace",
+    "live_stop": "Stop",
+    "live_idle": "Not tracing",
+    "live_running": "Tracing…",
+    "live_log": "Live events",
+    "cfg_sync": "Background sync interval in seconds; <code>0</code> = off (default). Each sync persists the last 7 days per known device.",
+    "cfg_webhook": "Optional punch webhook: each new live punch is POSTed as JSON; with a secret, requests carry <code>X-Zk-Signature: sha256=&lt;HMAC&gt;</code>.",
     "nav_auth": "Authentication",
     "nav_config": "Configuration",
     "nav_devices": "GET devices (scan)",
@@ -591,6 +624,16 @@ const I18N = {
     "integration_p": "Cùng một lời gọi probe bằng bốn cách phổ biến. Thay IP và token cho đúng môi trường của bạn; bỏ header key nếu server không đặt token.",
     "language": "Ngôn ngữ",
     "nav_attendance": "GET attendance",
+    "nav_live": "Trace realtime (SSE)",
+    "live_desc": "Trace chấm công realtime qua <b>Server-Sent Events</b>: sự kiện <code>state</code> (connecting/active/reconnecting/stopped), <code>punch</code> khi có người chấm công, <code>error</code>, kèm heartbeat. Một capture cho mỗi máy được chia sẻ cho mọi người xem; punch tự lưu DB (<code>source=live</code>, chống trùng) và có thể bắn webhook có chữ ký. Role viewer xem được.",
+    "live_notes": "<li><code>EventSource</code> của trình duyệt không đặt được header: xác thực bằng cookie phiên, hoặc dùng fetch streaming với <code>Authorization: Bearer</code> như trang này.</li><li>Người xem cuối cùng ngắt kết nối thì capture tự dừng.</li><li><code>POST /api/v1/devices/sync</code> (admin) đồng bộ ngay một/tất cả máy đã biết; <code>GET /api/v1/devices/sync/status</code> xem trạng thái. Đồng bộ nền: <code>ZK_SYNC_INTERVAL_SECS</code>.</li><li>Trạng thái online/offline và lịch sử: <code>GET /api/v1/stored/devices</code> và <code>GET /api/v1/stored/devices/{ip}/status-history</code>.</li>",
+    "live_start": "Bắt đầu trace",
+    "live_stop": "Dừng",
+    "live_idle": "Chưa trace",
+    "live_running": "Đang trace…",
+    "live_log": "Sự kiện realtime",
+    "cfg_sync": "Chu kỳ đồng bộ nền (giây); <code>0</code> = tắt (mặc định). Mỗi lần sync lưu 7 ngày gần nhất cho mỗi máy đã biết.",
+    "cfg_webhook": "Webhook punch tùy chọn: mỗi punch live mới được POST dạng JSON; có secret thì request kèm <code>X-Zk-Signature: sha256=&lt;HMAC&gt;</code>.",
     "nav_auth": "Xác thực",
     "nav_config": "Cấu hình",
     "nav_devices": "GET devices (quét)",
@@ -723,6 +766,16 @@ const I18N = {
     "integration_p": "同一个 probe 调用，四种常见写法。按你的环境替换 IP 与令牌；服务器无令牌时去掉密钥头。",
     "language": "语言",
     "nav_attendance": "GET attendance",
+    "nav_live": "实时跟踪 (SSE)",
+    "live_desc": "通过 <b>Server-Sent Events</b> 实时跟踪考勤：<code>state</code> 事件（connecting/active/reconnecting/stopped）、打卡时的 <code>punch</code> 事件、<code>error</code> 事件及心跳。每个设备只运行一个采集会话并共享给所有订阅者；打卡记录自动入库（<code>source=live</code>，去重），并可触发带签名的 webhook。viewer 角色可观看。",
+    "live_notes": "<li>浏览器 <code>EventSource</code> 无法设置请求头：请使用会话 cookie 认证，或像本页一样用 fetch 流式请求并带 <code>Authorization: Bearer</code>。</li><li>最后一个订阅者断开后采集自动停止。</li><li><code>POST /api/v1/devices/sync</code>（admin）立即同步一台/全部已知设备；<code>GET /api/v1/devices/sync/status</code> 查看状态。后台同步：<code>ZK_SYNC_INTERVAL_SECS</code>。</li><li>设备在线/离线状态与历史：<code>GET /api/v1/stored/devices</code> 与 <code>GET /api/v1/stored/devices/{ip}/status-history</code>。</li>",
+    "live_start": "开始跟踪",
+    "live_stop": "停止",
+    "live_idle": "未跟踪",
+    "live_running": "跟踪中…",
+    "live_log": "实时事件",
+    "cfg_sync": "后台同步间隔（秒）；<code>0</code> = 关闭（默认）。每次同步保存每台已知设备最近 7 天的数据。",
+    "cfg_webhook": "可选的打卡 webhook：每个新的实时打卡以 JSON POST 发送；设置 secret 后请求带 <code>X-Zk-Signature: sha256=&lt;HMAC&gt;</code>。",
     "nav_auth": "身份验证",
     "nav_config": "配置",
     "nav_devices": "GET devices（扫描）",
@@ -855,6 +908,16 @@ const I18N = {
     "integration_p": "同一個 probe 呼叫，四種常見寫法。依你的環境替換 IP 與權杖；伺服器無權杖時去掉金鑰標頭。",
     "language": "語言",
     "nav_attendance": "GET attendance",
+    "nav_live": "即時追蹤 (SSE)",
+    "live_desc": "透過 <b>Server-Sent Events</b> 即時追蹤考勤：<code>state</code> 事件（connecting/active/reconnecting/stopped）、打卡時的 <code>punch</code> 事件、<code>error</code> 事件及心跳。每台裝置只執行一個擷取工作階段並共享給所有訂閱者；打卡記錄自動入庫（<code>source=live</code>，去重），並可觸發帶簽章的 webhook。viewer 角色可觀看。",
+    "live_notes": "<li>瀏覽器 <code>EventSource</code> 無法設定請求標頭：請使用工作階段 cookie 驗證，或像本頁一樣用 fetch 串流請求並帶 <code>Authorization: Bearer</code>。</li><li>最後一個訂閱者中斷後擷取自動停止。</li><li><code>POST /api/v1/devices/sync</code>（admin）立即同步一台/全部已知裝置；<code>GET /api/v1/devices/sync/status</code> 查看狀態。背景同步：<code>ZK_SYNC_INTERVAL_SECS</code>。</li><li>裝置上線/離線狀態與歷史：<code>GET /api/v1/stored/devices</code> 與 <code>GET /api/v1/stored/devices/{ip}/status-history</code>。</li>",
+    "live_start": "開始追蹤",
+    "live_stop": "停止",
+    "live_idle": "未追蹤",
+    "live_running": "追蹤中…",
+    "live_log": "即時事件",
+    "cfg_sync": "背景同步間隔（秒）；<code>0</code> = 關閉（預設）。每次同步儲存每台已知裝置最近 7 天的資料。",
+    "cfg_webhook": "可選的打卡 webhook：每個新的即時打卡以 JSON POST 傳送；設定 secret 後請求帶 <code>X-Zk-Signature: sha256=&lt;HMAC&gt;</code>。",
     "nav_auth": "身分驗證",
     "nav_config": "設定",
     "nav_devices": "GET devices（掃描）",
@@ -1209,6 +1272,65 @@ const observer = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: "-20% 0px -70% 0px" });
 document.querySelectorAll("main section[id]").forEach((s) => observer.observe(s));
+
+// Live trace panel: fetch streaming (EventSource cannot set headers).
+let liveAbort = null;
+function liveLog(line) {
+  const log = document.getElementById("live-log");
+  const lines = (log.textContent + line + "\n").split("\n").slice(-200);
+  log.textContent = lines.join("\n");
+  log.scrollTop = log.scrollHeight;
+}
+async function startLive() {
+  const ip = document.getElementById("live-ip").value.trim();
+  const port = document.getElementById("live-port").value.trim();
+  const params = new URLSearchParams({ ip });
+  if (port) params.set("port", port);
+  liveAbort = new AbortController();
+  document.getElementById("live-start").disabled = true;
+  document.getElementById("live-stop").disabled = false;
+  document.getElementById("live-status").textContent = t("live_running");
+  try {
+    const res = await fetch("/api/v1/live?" + params.toString(), {
+      headers: authHeaders(), signal: liveAbort.signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      liveLog("error: " + (data.error || res.status));
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        let event = "message", data = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          if (line.startsWith("data:")) data += line.slice(5).trim();
+        }
+        if (data) liveLog(event + ": " + data);
+      }
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") liveLog("error: " + String(err));
+  } finally {
+    liveAbort = null;
+    document.getElementById("live-start").disabled = false;
+    document.getElementById("live-stop").disabled = true;
+    document.getElementById("live-status").textContent = t("live_idle");
+  }
+}
+document.getElementById("live-start").addEventListener("click", startLive);
+document.getElementById("live-stop").addEventListener("click", () => {
+  if (liveAbort) liveAbort.abort();
+});
 
 applyLang(lang);
 refreshMe();

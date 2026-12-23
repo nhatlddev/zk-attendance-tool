@@ -458,6 +458,34 @@
         },
         "type": "object"
       },
+      "DeviceStatusEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "device_ip": {
+            "type": "string"
+          },
+          "device_port": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "online",
+              "offline"
+            ]
+          },
+          "ts": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
       "Error": {
         "properties": {
           "error": {
@@ -601,6 +629,35 @@
         ],
         "type": "object"
       },
+      "StatusHistoryResponse": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceStatusEvent"
+            }
+          }
+        }
+      },
       "StatusResponse": {
         "properties": {
           "status": {
@@ -730,6 +787,22 @@
           "users_count": {
             "nullable": true,
             "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "online",
+              "offline"
+            ]
+          },
+          "last_sync_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_error": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -758,6 +831,108 @@
           "devices"
         ],
         "type": "object"
+      },
+      "SyncDeviceResult": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "downloaded": {
+            "type": "integer"
+          },
+          "stored": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "SyncDeviceStatus": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "last_started_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_finished_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_downloaded": {
+            "type": "integer",
+            "nullable": true
+          },
+          "last_stored": {
+            "type": "integer",
+            "nullable": true
+          },
+          "last_error": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "SyncRequest": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        }
+      },
+      "SyncResponse": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncDeviceResult"
+            }
+          }
+        }
+      },
+      "SyncStatusResponse": {
+        "type": "object",
+        "properties": {
+          "background_enabled": {
+            "type": "boolean"
+          },
+          "interval_secs": {
+            "type": "integer"
+          },
+          "window_days": {
+            "type": "integer"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncDeviceStatus"
+            }
+          }
+        }
       },
       "User": {
         "properties": {
@@ -1386,6 +1561,151 @@
         ]
       }
     },
+    "/api/v1/devices/sync": {
+      "post": {
+        "summary": "Sync one or all known devices now (admin)",
+        "description": "Downloads history and persists the last 7 days, deduplicated. Omit ip (or send an empty body) to sync every known device.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-device sync results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ip/port",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/sync/status": {
+      "get": {
+        "summary": "Background sync configuration and per-device sync state",
+        "responses": {
+          "200": {
+            "description": "Sync status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live": {
+      "get": {
+        "summary": "Realtime attendance trace (Server-Sent Events)",
+        "description": "Streams state/punch/error events from the shared per-device live capture; punches are persisted (source=live, deduplicated) and may fire a signed webhook. Viewer role may watch. EventSource cannot set headers: use the session cookie or fetch streaming with Authorization: Bearer.",
+        "parameters": [
+          {
+            "name": "ip",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "IPv4 address of the terminal"
+          },
+          {
+            "name": "port",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535,
+              "default": 4370
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE stream: event: state|punch|error with JSON data, heartbeat comments",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ip/port",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stored/attendance": {
       "get": {
         "parameters": [
@@ -1511,6 +1831,83 @@
         "tags": [
           "stored"
         ]
+      }
+    },
+    "/api/v1/stored/devices/{ip}/status-history": {
+      "get": {
+        "summary": "Online/offline transition history of one device",
+        "parameters": [
+          {
+            "name": "ip",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "port",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 4370
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "minimum": 1,
+              "maximum": 5000
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status history page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/users": {

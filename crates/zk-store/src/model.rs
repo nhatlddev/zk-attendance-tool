@@ -78,6 +78,43 @@ pub struct ApiKeyRecord {
     pub revoked: bool,
 }
 
+/// Reachability of a known device, updated by probe/scan/live/sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceStatus {
+    Unknown,
+    Online,
+    Offline,
+}
+
+impl DeviceStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Online => "online",
+            Self::Offline => "offline",
+        }
+    }
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "online" => Self::Online,
+            "offline" => Self::Offline,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// One recorded online/offline transition of a device.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceStatusEvent {
+    pub id: i64,
+    pub device_ip: String,
+    pub device_port: u16,
+    pub status: DeviceStatus,
+    pub ts: String,
+    pub detail: String,
+}
+
 /// A device that has answered a probe or scan at least once.
 #[derive(Debug, Clone, Serialize)]
 pub struct StoredDevice {
@@ -92,6 +129,11 @@ pub struct StoredDevice {
     pub records_count: Option<u32>,
     pub first_seen: String,
     pub last_seen: String,
+    pub status: DeviceStatus,
+    /// Last successful/attempted background or manual sync (UTC).
+    pub last_sync_at: Option<String>,
+    /// Last device-operation error, cleared on success.
+    pub last_error: Option<String>,
 }
 
 /// Input for [`crate::Store::upsert_device`]: what a probe/scan learned

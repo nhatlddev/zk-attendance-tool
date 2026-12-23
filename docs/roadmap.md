@@ -109,13 +109,13 @@ Crates:
 
 ### Phase 2 — Realtime trace and sync
 
-- [ ] Expose `zk-core` live capture as Server-Sent Events
+- [x] Expose `zk-core` live capture as Server-Sent Events
       (`GET /api/v1/live`) with reconnect/back-off
-- [ ] Persist live punches as they arrive (`source = "live"`),
+- [x] Persist live punches as they arrive (`source = "live"`),
       deduplicated against downloaded history
-- [ ] Scheduled background sync per device (interval, last-sync state)
-- [ ] Device online/offline status tracking and history
-- [ ] Webhooks for new punches (optional, signed payloads)
+- [x] Scheduled background sync per device (interval, last-sync state)
+- [x] Device online/offline status tracking and history
+- [x] Webhooks for new punches (optional, signed payloads)
 
 ### Phase 3 — Friendly web UI
 
