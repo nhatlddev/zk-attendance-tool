@@ -6,6 +6,7 @@
 //! - [`attendance`] — attendance records
 //! - [`audit`] — audit log
 //! - [`reports`] — overview stats, employee search, monthly summary
+//! - [`backup`] — whole-database backup download / restore upload
 //!
 //! All methods take `&self`; a `Mutex` serializes access to the single
 //! SQLite connection, which is plenty for a LAN attendance server and
@@ -13,11 +14,12 @@
 
 mod attendance;
 mod audit;
+mod backup;
 mod devices;
 mod reports;
 mod users;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::Connection;
@@ -25,10 +27,15 @@ use rusqlite::Connection;
 use crate::error::{StoreError, StoreResult};
 use crate::migrations;
 
+pub use backup::RestoreInfo;
+
 /// Handle to the SQLite database. Cheap to share via `Arc<Store>`.
 #[derive(Debug)]
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Database file path, `None` for in-memory stores. Restore needs
+    /// it to know whether WAL should be re-enabled afterwards.
+    path: Option<PathBuf>,
 }
 
 impl Store {
@@ -41,6 +48,7 @@ impl Store {
         Self::configure(&mut conn, true)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            path: Some(path.to_path_buf()),
         })
     }
 
@@ -50,6 +58,7 @@ impl Store {
         Self::configure(&mut conn, false)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            path: None,
         })
     }
 

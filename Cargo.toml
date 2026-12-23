@@ -15,7 +15,7 @@ rust-version = "1.85"
 argon2 = "0.5"
 axum = "0.8"
 getrandom = "0.3"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 # Excel export; 0.90 is the newest line with MSRV <= 1.85, pure Rust
 # (no system libraries) so Windows builds stay tooling-free.
 rust_xlsxwriter = "0.90"

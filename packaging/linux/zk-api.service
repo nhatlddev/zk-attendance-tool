@@ -1,0 +1,56 @@
+# zk-api — systemd unit (Phase 4 packaging).
+# Install with packaging/linux/install.sh, or manually:
+#   sudo cp zk-api.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zk-api
+#
+# The database lives in the StateDirectory (/var/lib/zk-attendance).
+# First run: the service binds 0.0.0.0:8787, and zk-api refuses a
+# non-loopback bind until authentication is in force — so either set
+# ZK_ADMIN_USERNAME/ZK_ADMIN_PASSWORD below for the first start (then
+# remove them), or first run zk-api once on loopback to create the
+# admin. See docs/deployment.md.
+
+[Unit]
+Description=ZK Attendance Tool API server (zk-api)
+Documentation=https://github.com/nhatlddev/zk-attendance-tool/blob/develop/docs/deployment.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zk-attendance
+Group=zk-attendance
+ExecStart=/usr/local/bin/zk-api
+Restart=on-failure
+RestartSec=5s
+
+# Data: /var/lib/zk-attendance (created + owned by systemd).
+StateDirectory=zk-attendance
+WorkingDirectory=/var/lib/zk-attendance
+Environment=ZK_API_BIND=0.0.0.0:8787
+Environment=ZK_DB_PATH=/var/lib/zk-attendance/zk-attendance.db
+# --- first-run admin bootstrap: uncomment for first start, then remove ---
+#Environment=ZK_ADMIN_USERNAME=admin
+#Environment=ZK_ADMIN_PASSWORD=change-me-to-a-strong-password
+# --- optional ---
+#Environment=ZK_DEVICE_PASSWORD=0
+#Environment=ZK_API_DOCS=on
+#Environment=ZK_SYNC_INTERVAL_SECS=300
+#Environment=ZK_WEBHOOK_URL=https://example.com/punch-hook
+#Environment=ZK_WEBHOOK_SECRET=webhook-signing-secret
+
+# Hardening. Note: the server needs outbound LAN access to ZKTeco
+# terminals on TCP/UDP 4370, so no network sandboxing is applied.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# StateDirectory stays writable despite ProtectSystem=strict.
+ReadWritePaths=/var/lib/zk-attendance
+
+[Install]
+WantedBy=multi-user.target

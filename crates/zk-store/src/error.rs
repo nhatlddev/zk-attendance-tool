@@ -11,6 +11,10 @@ pub enum StoreError {
     Conflict(String),
     /// The database file could not be opened/created.
     Open(String),
+    /// Caller-supplied data failed validation (e.g. an uploaded backup
+    /// file that is not a usable zk-attendance database). The current
+    /// database is untouched when this is returned.
+    Invalid(String),
     /// Any other SQLite failure.
     Database(rusqlite::Error),
     /// The internal connection lock was poisoned by a panicking thread.
@@ -22,6 +26,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::Conflict(message) => f.write_str(message),
             Self::Open(message) => write!(f, "cannot open database: {message}"),
+            Self::Invalid(message) => f.write_str(message),
             Self::Database(err) => write!(f, "database error: {err}"),
             Self::Poisoned => f.write_str("database lock poisoned"),
         }

@@ -11,6 +11,7 @@
 //! | `GET /api/v1/stored/*`, stats, reports, export   |   ✓    |   ✓   |
 //! | probe / scan / attendance download (device ops)  |   ✗    |   ✓   |
 //! | users, API keys, audit log (management)          |   ✗    |   ✓   |
+//! | database backup / restore                        |   ✗    |   ✓   |
 //!
 //! Blocking work (device sessions, Argon2 password hashing, SQLite)
 //! runs on `spawn_blocking` so the async runtime never stalls.
@@ -694,6 +695,65 @@ pub async fn export_attendance(
                 "Content-Disposition",
                 &format!("attachment; filename=\"{filename}\""),
             ))
+        }
+        .await,
+    )
+}
+
+// ---- database backup / restore (admin) ----
+
+/// `GET /api/v1/admin/backup` — download the whole database as a
+/// standalone SQLite file. Audit-logged before the snapshot.
+pub async fn backup(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let bytes = blocking(move || devices.backup_database(&actor)).await?;
+            let filename = format!(
+                "zk-attendance-backup-{}.db",
+                chrono::Local::now().format("%Y%m%d-%H%M%S")
+            );
+            Ok(
+                Response::raw("application/octet-stream", bytes).with_header(
+                    "Content-Disposition",
+                    &format!("attachment; filename=\"{filename}\""),
+                ),
+            )
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/admin/restore?confirm=true` — replace the whole
+/// database with the raw backup file in the request body. The
+/// explicit `confirm=true` guards against accidental restores; the
+/// store validates the file before touching live data. This route
+/// carries a much larger body limit than the rest of the API (see
+/// the router).
+pub async fn restore(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "POST")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            if param(&params, "confirm") != Some("true") {
+                return Err(ApiError::bad_request(
+                    "restore replaces the entire database; retry with ?confirm=true",
+                ));
+            }
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let result = blocking(move || devices.restore_database(&actor, &body)).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )

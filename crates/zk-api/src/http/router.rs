@@ -37,6 +37,12 @@ pub struct AppState {
 /// Refuse request bodies larger than this (API payloads are tiny).
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
+/// Restore uploads a whole database file, so that one route gets a
+/// far larger cap. The route-level `DefaultBodyLimit` layer sits
+/// inside the router-wide one below and overrides its extension for
+/// that route only; every other route keeps `MAX_BODY_BYTES`.
+const MAX_RESTORE_BYTES: usize = 256 * 1024 * 1024;
+
 /// Build the full HTTP router. Pure construction, no socket I/O, so
 /// integration tests drive it with `tower::ServiceExt::oneshot`.
 pub fn build_router(state: AppState) -> Router {
@@ -82,6 +88,11 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/export/attendance.xlsx",
             any(handlers::export_attendance),
+        )
+        .route("/api/v1/admin/backup", any(handlers::backup))
+        .route(
+            "/api/v1/admin/restore",
+            any(handlers::restore).layer(DefaultBodyLimit::max(MAX_RESTORE_BYTES)),
         )
         .fallback(handlers::unknown_path)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))

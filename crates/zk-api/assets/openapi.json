@@ -770,6 +770,23 @@
         ],
         "type": "object"
       },
+      "RestoreResponse": {
+        "properties": {
+          "schema_version": {
+            "example": 2,
+            "type": "integer"
+          },
+          "status": {
+            "example": "ok",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "status"
+        ],
+        "type": "object"
+      },
       "ScanResponse": {
         "properties": {
           "devices": {
@@ -1159,6 +1176,113 @@
   },
   "openapi": "3.0.3",
   "paths": {
+    "/api/v1/admin/backup": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Whole-database backup file (standalone SQLite, attachment filename zk-attendance-backup-YYYYMMDD-HHMMSS.db), audit-logged before the snapshot. Contains password hashes: store it safely."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Download database backup (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/restore": {
+      "post": {
+        "parameters": [
+          {
+            "description": "Must be true: restore replaces the entire database (accounts and sessions included); missing/false is a 400",
+            "in": "query",
+            "name": "confirm",
+            "required": true,
+            "schema": {
+              "enum": [
+                "true"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "Raw backup file bytes as downloaded from GET /api/v1/admin/backup (max 256 MB; validated before anything is replaced)",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreResponse"
+                }
+              }
+            },
+            "description": "Database restored (older backups are migrated up); audit-logged into the restored database. Sessions/accounts may have changed: log in again."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Restore database from backup file (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/api-keys": {
       "get": {
         "responses": {

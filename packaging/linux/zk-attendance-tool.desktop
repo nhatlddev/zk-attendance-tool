@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ZK Attendance Tool
+Comment=ZKTeco attendance: scan devices, trace punches, export records
+Exec=/usr/local/bin/zk-attendance-tool
+Terminal=false
+Categories=Office;Utility;
+Keywords=attendance;ZKTeco;timeclock;
+StartupNotify=true

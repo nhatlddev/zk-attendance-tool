@@ -119,6 +119,7 @@ impl From<zk_store::StoreError> for ApiError {
     fn from(err: zk_store::StoreError) -> Self {
         match err {
             zk_store::StoreError::Conflict(message) => Self::Conflict(message),
+            zk_store::StoreError::Invalid(message) => Self::BadRequest(message),
             other => Self::Internal(other.to_string()),
         }
     }

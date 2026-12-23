@@ -6,7 +6,7 @@
 
 An open-source, self-hosted attendance platform for ZKTeco terminals over LAN (TCP/UDP port 4370): a cross-platform desktop app (Rust + egui/eframe) plus an HTTP API server (`zk-api`, axum + SQLite) with login, roles, API keys, persistent attendance data and an audit log — one binary, no cloud, no external database.
 
-See [docs/roadmap.md](docs/roadmap.md) for the vision and phased plan, and [docs/architecture.md](docs/architecture.md) for the crate/layer map.
+See [docs/roadmap.md](docs/roadmap.md) for the vision and phased plan, [docs/architecture.md](docs/architecture.md) for the crate/layer map, [docs/user-guide.md](docs/user-guide.md) for the dashboard walkthrough (tiếng Việt + English), and [docs/deployment.md](docs/deployment.md) for LAN deployment (Docker / Windows service / systemd / reverse proxy).
 
 ## Install
 
@@ -14,9 +14,11 @@ See [docs/roadmap.md](docs/roadmap.md) for the vision and phased plan, and [docs
 
 Grab the latest archive from
 [GitHub Releases](https://github.com/nhatlddev/zk-attendance-tool/releases)
-(Windows `.zip` / Linux `.tar.gz`, built by the release workflow on
-version tags). It contains both binaries — no installer, no runtime
-dependencies:
+(built by the release workflow on version tags): a Windows installer
+(`...-windows-setup.exe`, Start Menu shortcuts, data in
+`%ProgramData%\ZK Attendance Tool`), a Windows portable `.zip`, and a
+Linux `.tar.gz` (binaries + systemd unit/`install.sh`). The archives
+contain both binaries with no runtime dependencies:
 
 - `zk-api` — HTTP API server. Run it, create the first admin, open
   the docs/test page:
@@ -31,6 +33,23 @@ dependencies:
 
 - `zk-attendance-tool` — desktop GUI. Just launch it, set the scan
   range, and click **Scan devices**.
+
+### Docker (server + dashboard)
+
+```bash
+git clone https://github.com/nhatlddev/zk-attendance-tool.git
+cd zk-attendance-tool
+# First run only: uncomment ZK_ADMIN_USERNAME/ZK_ADMIN_PASSWORD in
+# docker-compose.yml and set a strong password (the container binds
+# 0.0.0.0, which zk-api refuses until authentication is in force).
+docker compose up -d --build
+# Open http://<host>:8787/ and log in; then remove the ZK_ADMIN_*
+# lines. Database lives in the zk-data volume (/data).
+```
+
+The image contains only `zk-api` (the desktop GUI stays native).
+Full guide: [docs/deployment.md](docs/deployment.md); packaging
+details: [packaging/README.md](packaging/README.md).
 
 ### Build from source
 
@@ -131,6 +150,8 @@ variables:
 | `ZK_API_DOCS` | `on` | Embedded docs/test page at `/docs` + OpenAPI spec at `/openapi.json`. Set to `off` to disable both (the dashboard at `/` always stays on). |
 | `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file (users, sessions, API keys, devices, employees, records, audit log). |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run bootstrap: when both are set and no account exists, this admin is created at startup. |
+| `ZK_SYNC_INTERVAL_SECS` | *(unset)* | Scheduled background sync of known devices, in seconds. |
+| `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Signed (HMAC-SHA256) webhook POSTs for new punches. |
 
 **Authentication.** After setup, every API endpoint requires one of: a
 login session (`POST /api/v1/auth/login`, then `Authorization: Bearer
@@ -179,6 +200,8 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 | `GET /api/v1/devices/sync/status` | viewer+ | Background-sync config + per-device sync state |
 | `GET /api/v1/stored/devices/{ip}/status-history?port=&limit=&offset=` | viewer+ | Online/offline transition history |
 | `GET /api/v1/audit-log?limit=&offset=` | admin | Audit log, newest first |
+| `GET /api/v1/admin/backup` | admin | Download a consistent SQLite backup snapshot |
+| `POST /api/v1/admin/restore?confirm=true` | admin | Restore the database from an uploaded backup (replaces current data) |
 
 Use the dashboard at `http://127.0.0.1:8787/`, try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:
 
@@ -220,6 +243,19 @@ ui_scale = 1.0              # UI zoom 0.80–1.60
 language = "vi"             # vi / en / zh-cn / zh-tw
 theme = "system"            # dark / light / system
 ```
+
+## Documentation
+
+- [docs/user-guide.md](docs/user-guide.md) — dashboard walkthrough
+  (tiếng Việt + English)
+- [docs/deployment.md](docs/deployment.md) — LAN deployment: Docker,
+  Windows installer/service, Linux systemd, reverse proxy + HTTPS,
+  firewall, backup/restore, upgrades, troubleshooting
+- [docs/architecture.md](docs/architecture.md) — crate/layer map
+- [docs/roadmap.md](docs/roadmap.md) — phased plan
+- [docs/releasing.md](docs/releasing.md) — maintainer release checklist
+- [packaging/README.md](packaging/README.md) — installer/portable/
+  systemd/Docker packaging
 
 ## License
 

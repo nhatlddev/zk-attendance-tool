@@ -143,6 +143,15 @@ attendance download persists the full history (then returns the
 date-filtered view, response shape unchanged). Unknown device fields
 never overwrite stored values; `first_seen` is preserved.
 
+Backup/restore (Phase 4) lives in `zk-store` (`store/backup.rs`) on
+SQLite's online backup API: `GET /api/v1/admin/backup` streams a
+consistent snapshot even mid-write; `POST /api/v1/admin/restore?confirm=true`
+validates the upload (magic header, `integrity_check`, schema version
+not newer than this build, required tables) before swapping it into
+the live connection under the store lock, then re-applies pragmas and
+migrations so older backups upgrade in place. Both are admin-only and
+audit-logged; see [deployment.md](deployment.md) for operations.
+
 ## Realtime trace, sync, webhooks (Phase 2)
 
 `application::live::LiveHub` owns one capture per device: the first
@@ -294,6 +303,9 @@ application boundary.
 
 ## Future path
 
-Per [roadmap.md](roadmap.md): Phase 4 packaging (Phases 0–3 done). The layering
-above keeps each of those inside `http/` + `application/` (plus new
-`zk-store` migrations), without touching the domain crate.
+Per [roadmap.md](roadmap.md): Phases 0–4 are done (packaging lives in
+`Dockerfile`, `docker-compose.yml` and `packaging/`; operations in
+[deployment.md](deployment.md), releases in
+[releasing.md](releasing.md)). Future work keeps to the layering
+above — `http/` + `application/` plus new `zk-store` migrations —
+without touching the domain crate.

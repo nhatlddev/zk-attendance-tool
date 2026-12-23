@@ -163,11 +163,22 @@ fn app() -> TestApp {
 
 impl TestApp {
     async fn call(&self, method: &str, target: &str, body: &str, headers: &[(&str, &str)]) -> Resp {
+        self.call_bytes(method, target, body.as_bytes().to_vec(), headers)
+            .await
+    }
+
+    async fn call_bytes(
+        &self,
+        method: &str,
+        target: &str,
+        body: Vec<u8>,
+        headers: &[(&str, &str)],
+    ) -> Resp {
         let mut builder = Request::builder().method(method).uri(target);
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
-        let request = builder.body(Body::from(body.to_string())).unwrap();
+        let request = builder.body(Body::from(body)).unwrap();
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let headers = response.headers().clone();
@@ -535,6 +546,8 @@ async fn openapi_spec_is_valid_and_complete() {
         "/api/v1/export/attendance.csv",
         "/api/v1/export/attendance.xlsx",
         "/api/v1/audit-log",
+        "/api/v1/admin/backup",
+        "/api/v1/admin/restore",
     ] {
         assert!(paths.contains_key(path), "openapi missing {path}");
     }
@@ -563,6 +576,10 @@ async fn root_serves_dashboard() {
         "/api/v1/export/attendance.",
         "exportCsv",
         "exportExcel",
+        "/api/v1/admin/backup",
+        "/api/v1/admin/restore",
+        "backupDownload",
+        "restoreDatabase",
         "/api/v1/live",
         "zk-session-token",
     ] {
@@ -1420,4 +1437,210 @@ async fn dashboard_endpoints_require_auth_and_allow_viewer() {
             "{target}"
         );
     }
+}
+
+// ---- database backup / restore (admin) ----
+
+/// Create a viewer account and return its bearer header value.
+async fn create_viewer(app: &TestApp, admin: &str) -> String {
+    let headers = [("Authorization", admin)];
+    let created = app
+        .call(
+            "POST",
+            "/api/v1/users",
+            r#"{"username":"viewer","password":"viewer-password","role":"viewer"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+    let login = app
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            r#"{"username":"viewer","password":"viewer-password"}"#,
+            &[],
+        )
+        .await;
+    format!("Bearer {}", login.json()["token"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn backup_restore_admin_only_and_roundtrip() {
+    let (app, admin) = seeded_app().await;
+    let headers = [("Authorization", admin.as_str())];
+
+    // Anonymous: 401 on both endpoints.
+    assert_eq!(
+        app.get("/api/v1/admin/backup").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        app.call_bytes(
+            "POST",
+            "/api/v1/admin/restore?confirm=true",
+            vec![1, 2, 3],
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Viewer: 403 on both endpoints.
+    let viewer = create_viewer(&app, &admin).await;
+    let viewer_headers = [("Authorization", viewer.as_str())];
+    assert_eq!(
+        app.call("GET", "/api/v1/admin/backup", "", &viewer_headers)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.call_bytes(
+            "POST",
+            "/api/v1/admin/restore?confirm=true",
+            vec![1, 2, 3],
+            &viewer_headers,
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+
+    // Admin download: standalone SQLite file with a dated filename.
+    let backup = app.call("GET", "/api/v1/admin/backup", "", &headers).await;
+    assert_eq!(backup.status, StatusCode::OK, "{}", backup.text());
+    assert_eq!(
+        backup.header("content-type"),
+        Some("application/octet-stream")
+    );
+    let disposition = backup.header("content-disposition").unwrap_or_default();
+    assert!(
+        disposition.contains("attachment")
+            && disposition.contains("zk-attendance-backup-")
+            && disposition.contains(".db"),
+        "content-disposition: {disposition}"
+    );
+    assert!(
+        backup.body.starts_with(b"SQLite format 3\0"),
+        "backup must carry the SQLite header"
+    );
+
+    // Mutate after the backup: this user must vanish on restore.
+    let created = app
+        .call(
+            "POST",
+            "/api/v1/users",
+            r#"{"username":"extra","password":"extra-password","role":"viewer"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+
+    // Missing/false confirm: 400, nothing restored.
+    for target in [
+        "/api/v1/admin/restore",
+        "/api/v1/admin/restore?confirm=false",
+    ] {
+        let response = app
+            .call_bytes("POST", target, backup.body.clone(), &headers)
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{target}");
+        assert!(response.json()["error"].is_string());
+    }
+
+    // Invalid upload: 400, current data intact.
+    let invalid = app
+        .call_bytes(
+            "POST",
+            "/api/v1/admin/restore?confirm=true",
+            b"definitely not a database".to_vec(),
+            &headers,
+        )
+        .await;
+    assert_eq!(
+        invalid.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        invalid.text()
+    );
+    let users = app.call("GET", "/api/v1/users", "", &headers).await;
+    assert!(
+        users.text().contains("\"extra\""),
+        "failed restore must keep current data: {}",
+        users.text()
+    );
+
+    // Real restore: replaces everything since the backup.
+    let restored = app
+        .call_bytes(
+            "POST",
+            "/api/v1/admin/restore?confirm=true",
+            backup.body.clone(),
+            &headers,
+        )
+        .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.text());
+    assert_eq!(restored.json()["status"], "ok");
+    assert_eq!(
+        restored.json()["schema_version"],
+        zk_store::migrations::latest_version()
+    );
+
+    // The admin session existed in the backup, so it still works;
+    // the post-backup user is gone and attendance survived.
+    let users = app.call("GET", "/api/v1/users", "", &headers).await;
+    assert_eq!(users.status, StatusCode::OK, "{}", users.text());
+    assert!(!users.text().contains("\"extra\""), "{}", users.text());
+    let attendance = app
+        .call("GET", "/api/v1/stored/attendance", "", &headers)
+        .await;
+    assert_eq!(attendance.json()["total"], 3);
+
+    // Audit trail: the download was recorded before the snapshot (so
+    // it is inside the backup) and the restore after it (into the
+    // restored database).
+    let audit = app.call("GET", "/api/v1/audit-log", "", &headers).await;
+    let audit_body = audit.json();
+    let actions: Vec<&str> = audit_body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["action"].as_str())
+        .collect();
+    assert!(actions.contains(&"backup_download"), "{actions:?}");
+    assert!(actions.contains(&"restore_database"), "{actions:?}");
+}
+
+#[tokio::test]
+async fn restore_body_limit_is_route_specific() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let headers = [("Authorization", admin.as_str())];
+    // Over the global 1 MB cap, well under the restore cap: the
+    // upload reaches validation and fails as invalid (400), not 413.
+    let big = vec![0u8; 1536 * 1024];
+    let response = app
+        .call_bytes(
+            "POST",
+            "/api/v1/admin/restore?confirm=true",
+            big.clone(),
+            &headers,
+        )
+        .await;
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+
+    // Other routes keep the 1 MB cap.
+    let response = app.call_bytes("POST", "/api/v1/users", big, &headers).await;
+    assert_eq!(
+        response.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        response.text()
+    );
 }

@@ -1,0 +1,17 @@
+# Keep the Docker build context small and free of local state.
+.git
+.github
+target
+data
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.csv
+*.tmp
+state.json
+docs
+packaging
+docker-compose.yml
+Dockerfile
+.dockerignore
