@@ -1,5 +1,12 @@
 name: Release
 
+# Tag v* (e.g. v0.3.0) builds and uploads:
+#   Windows: portable zip (packaging/windows/make-portable.ps1)
+#            + Inno Setup installer (packaging/windows/zk-attendance-tool.iss)
+#   Linux:   tar.gz with both binaries, docs and packaging/linux/*
+#            (systemd unit, install.sh, .desktop entry)
+# See docs/releasing.md for the full checklist and packaging/README.md.
+
 on:
   push:
     tags:
@@ -17,35 +24,71 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            archive: zip
-            ext: .exe
           - os: ubuntu-latest
-            archive: tar.gz
-            ext: ""
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend (embedded into zk-api)
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
       - name: Build release binaries
         run: cargo build --release -p zk-api -p zk-app
 
-      - name: Package (Windows)
+      # ---- Windows: portable zip + Inno Setup installer ----
+      - name: Package portable zip (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $dir = "zk-attendance-tool-${{ github.ref_name }}-windows"
-          New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item target/release/zk-api.exe, target/release/zk-attendance-tool.exe, README.md, LICENSE, CHANGELOG.md $dir
-          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          pwsh packaging/windows/make-portable.ps1 -Version $version -BinDir target/release -OutDir .
 
+      - name: Build Inno Setup installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          # Inno Setup 6 is preinstalled on GitHub Windows images;
+          # fall back to Chocolatey if the path ever moves.
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source
+          }
+          & $iscc "/DMyAppVersion=$version" "/O." packaging\windows\zk-attendance-tool.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "zk-attendance-tool-$version-windows-setup.exe"
+          if (-not (Test-Path $setup)) {
+            Get-ChildItem *.exe | ForEach-Object { Write-Host "found: $($_.Name)" }
+            throw "Expected installer $setup was not produced"
+          }
+
+      # ---- Linux: tarball with binaries, docs, systemd packaging ----
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
           dir="zk-attendance-tool-${{ github.ref_name }}-linux"
-          mkdir "$dir"
+          mkdir -p "$dir/docs" "$dir/packaging/linux"
           cp target/release/zk-api target/release/zk-attendance-tool README.md LICENSE CHANGELOG.md "$dir/"
+          cp docs/user-guide.md docs/deployment.md "$dir/docs/"
+          cp packaging/linux/zk-api.service packaging/linux/install.sh \
+             packaging/linux/zk-attendance-tool.desktop "$dir/packaging/linux/"
+          cp packaging/README.md "$dir/packaging/"
+          chmod +x "$dir/packaging/linux/install.sh"
           tar -czf "$dir.tar.gz" "$dir"
 
       - name: Upload to GitHub Release
@@ -53,5 +96,7 @@ jobs:
         with:
           files: |
             zk-attendance-tool-${{ github.ref_name }}-windows.zip
+            zk-attendance-tool-*-windows-setup.exe
             zk-attendance-tool-${{ github.ref_name }}-linux.tar.gz
           generate_release_notes: true
+          fail_on_unmatched_files: false
