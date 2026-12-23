@@ -1,10 +1,11 @@
 //! `zk-api`: the HTTP/JSON API server of zk-attendance-tool.
 //!
-//! Phase 1 of the roadmap (`docs/roadmap.md`): an axum/tokio server
-//! over `zk-core` device access, with SQLite persistence (`zk-store`),
-//! username/password login with roles (admin/viewer), API keys, an
-//! audit log, and the embedded multilingual docs/test page at `/docs`
-//! (spec at `/openapi.json`; disable with `ZK_API_DOCS=off`).
+//! An axum/tokio server over `zk-core` device access, with SQLite
+//! persistence (`zk-store`), username/password login with roles
+//! (admin/viewer), API keys, an audit log, realtime SSE trace, the
+//! embedded multilingual dashboard at `/`, and the docs/test page at
+//! `/docs` (spec at `/openapi.json`; disable docs with
+//! `ZK_API_DOCS=off` — the dashboard always stays on).
 //!
 //! Attendance data is personnel data, so the server binds
 //! `127.0.0.1:8787` by default and refuses a non-loopback bind until

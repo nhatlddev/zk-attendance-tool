@@ -7,6 +7,15 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Phase 3 friendly web dashboard at `/`: embedded single-binary SPA
+  (overview counters, devices with scan/probe/sync, live trace feed,
+  attendance explorer with search + monthly summaries, Excel/CSV
+  export, employee directory, admin screens for users/API keys/audit
+  log), 4 languages with i18n parity tests, role-aware UI.
+  New endpoints: `GET /api/v1/stats/overview`,
+  `GET /api/v1/stored/employees`, `GET /api/v1/reports/monthly`,
+  `GET /api/v1/export/attendance.csv|.xlsx` (viewer+, audit-logged);
+  stored-attendance search by employee name/id.
 - Phase 2 realtime trace and sync: `GET /api/v1/live` Server-Sent
   Events (shared per-device capture, viewer-readable), live punches
   persisted deduplicated, scheduled (`ZK_SYNC_INTERVAL_SECS`) and

@@ -8,7 +8,7 @@
 //! | Endpoint group                                   | Viewer | Admin |
 //! |--------------------------------------------------|--------|-------|
 //! | `GET /health`, `GET /api/v1/auth/me`, logout     |   ✓    |   ✓   |
-//! | `GET /api/v1/stored/*` (persisted data)          |   ✓    |   ✓   |
+//! | `GET /api/v1/stored/*`, stats, reports, export   |   ✓    |   ✓   |
 //! | probe / scan / attendance download (device ops)  |   ✗    |   ✓   |
 //! | users, API keys, audit log (management)          |   ✗    |   ✓   |
 //!
@@ -78,10 +78,16 @@ fn render(result: Result<Response, ApiError>) -> Response {
 
 // ---- public docs routes ----
 
-pub async fn root(State(state): State<AppState>, method: Method) -> Response {
-    render(docs_route(&state, &method, "/", || {
-        Response::redirect("/docs")
-    }))
+/// `GET /` — the embedded dashboard. Always on (it is the product
+/// UI); `ZK_API_DOCS=off` only disables `/docs` + `/openapi.json`.
+pub async fn root(method: Method) -> Response {
+    render(
+        async {
+            require_method(&method, "GET")?;
+            Ok(docs::dashboard_page())
+        }
+        .await,
+    )
 }
 
 pub async fn docs_page(State(state): State<AppState>, method: Method) -> Response {
@@ -299,6 +305,7 @@ pub async fn stored_attendance(
                 param(&params, "to"),
                 param(&params, "ip"),
                 param(&params, "user_id"),
+                param(&params, "search"),
                 param(&params, "limit"),
                 param(&params, "offset"),
             )?;
@@ -572,6 +579,121 @@ pub async fn status_history(
                 param(&params, "limit"),
                 param(&params, "offset"),
             )?))
+        }
+        .await,
+    )
+}
+
+// ---- dashboard / reports (Phase 3; viewer and up) ----
+
+/// `GET /api/v1/stats/overview` — dashboard home counters.
+pub async fn stats_overview(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            Ok(Response::ok(state.devices.overview()?))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/stored/employees?search=&limit=&offset=`
+pub async fn stored_employees(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            Ok(Response::ok(state.devices.stored_employees(
+                param(&params, "search"),
+                param(&params, "limit"),
+                param(&params, "offset"),
+            )?))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/reports/monthly?month=YYYY-MM`
+pub async fn monthly_report(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            Ok(Response::ok(
+                state.devices.monthly_report(param(&params, "month"))?,
+            ))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/export/attendance.csv|.xlsx` — file download honoring
+/// the explorer filters. Viewer role may export (read-only); the
+/// export is audit-logged in the service layer.
+pub async fn export_attendance(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+    uri: Uri,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let format = if uri.path().ends_with(".xlsx") {
+                "xlsx"
+            } else {
+                "csv"
+            };
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let owned: Vec<Option<String>> = ["from", "to", "ip", "user_id", "search"]
+                .iter()
+                .map(|name| param(&params, name).map(str::to_string))
+                .collect();
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let bytes = blocking(move || {
+                devices.export_attendance(
+                    &actor,
+                    format,
+                    owned[0].as_deref(),
+                    owned[1].as_deref(),
+                    owned[2].as_deref(),
+                    owned[3].as_deref(),
+                    owned[4].as_deref(),
+                )
+            })
+            .await?;
+            let (content_type, filename) = if format == "xlsx" {
+                (
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "attendance.xlsx",
+                )
+            } else {
+                ("text/csv; charset=utf-8", "attendance.csv")
+            };
+            Ok(Response::raw(content_type, bytes).with_header(
+                "Content-Disposition",
+                &format!("attachment; filename=\"{filename}\""),
+            ))
         }
         .await,
     )

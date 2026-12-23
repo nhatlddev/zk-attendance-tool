@@ -46,7 +46,8 @@ pub struct ApiConfig {
     /// Scan range used by `GET /api/v1/devices` without a `range` parameter.
     pub default_range: String,
     /// Serve the embedded docs page (`/docs`) and OpenAPI spec
-    /// (`/openapi.json`). Disable with `ZK_API_DOCS=off`.
+    /// (`/openapi.json`). Disable with `ZK_API_DOCS=off`. The
+    /// dashboard at `/` is always served.
     pub docs_enabled: bool,
     /// SQLite database file (`ZK_DB_PATH`).
     pub db_path: PathBuf,

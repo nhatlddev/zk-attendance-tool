@@ -529,6 +529,11 @@ async fn openapi_spec_is_valid_and_complete() {
         "/api/v1/api-keys/{id}",
         "/api/v1/stored/devices",
         "/api/v1/stored/attendance",
+        "/api/v1/stored/employees",
+        "/api/v1/stats/overview",
+        "/api/v1/reports/monthly",
+        "/api/v1/export/attendance.csv",
+        "/api/v1/export/attendance.xlsx",
         "/api/v1/audit-log",
     ] {
         assert!(paths.contains_key(path), "openapi missing {path}");
@@ -541,10 +546,83 @@ async fn openapi_spec_is_valid_and_complete() {
 }
 
 #[tokio::test]
-async fn root_redirects_to_docs() {
+async fn root_serves_dashboard() {
     let response = app().get("/").await;
-    assert_eq!(response.status, StatusCode::FOUND);
-    assert_eq!(response.header("location"), Some("/docs"));
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    let html = response.text();
+    for marker in [
+        "login-form",
+        "navOverview",
+        "/api/v1/stats/overview",
+        "/api/v1/stored/employees",
+        "/api/v1/reports/monthly",
+        "/api/v1/export/attendance.",
+        "exportCsv",
+        "exportExcel",
+        "/api/v1/live",
+        "zk-session-token",
+    ] {
+        assert!(html.contains(marker), "dashboard missing {marker}");
+    }
+    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
+        assert!(
+            html.contains(&format!("data-lang=\"{lang}\"")) || html.contains(lang),
+            "dashboard missing language {lang}"
+        );
+    }
+    // Self-contained: no external assets.
+    let without_localhost = html.replace("http://127.0.0.1", "");
+    assert!(
+        !without_localhost.contains("http://"),
+        "external http in dashboard"
+    );
+    assert!(
+        !without_localhost.contains("https://"),
+        "external https in dashboard"
+    );
+    assert!(
+        !html.contains("<script src"),
+        "external script in dashboard"
+    );
+    assert!(!html.contains("<link"), "external stylesheet in dashboard");
+    assert_eq!(response.header("x-frame-options"), Some("DENY"));
+    assert!(response
+        .header("content-security-policy")
+        .is_some_and(|csp| csp.contains("default-src 'none'")));
+}
+
+#[tokio::test]
+async fn dashboard_i18n_dictionaries_have_identical_keys() {
+    let html = app().get("/").await.text();
+    let start = html.find("const I18N = ").expect("i18n dictionary") + "const I18N = ".len();
+    let end = html.find(";\n// </i18n>").expect("i18n end marker");
+    let dict: serde_json::Value =
+        serde_json::from_str(&html[start..end]).expect("i18n dictionary is valid JSON");
+    let dict = dict.as_object().expect("i18n dictionary is an object");
+    assert_eq!(dict.len(), 4, "expected 4 languages");
+    let mut reference: Option<Vec<&String>> = None;
+    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
+        let entries = dict[lang]
+            .as_object()
+            .unwrap_or_else(|| panic!("missing language {lang}"));
+        assert!(entries.len() > 80, "{lang} dictionary too small");
+        assert!(
+            entries
+                .values()
+                .all(|v| v.as_str().is_some_and(|text| !text.is_empty())),
+            "{lang} has empty translations"
+        );
+        let mut keys: Vec<&String> = entries.keys().collect();
+        keys.sort();
+        match &reference {
+            None => reference = Some(keys),
+            Some(expected) => assert_eq!(&keys, expected, "{lang} key set differs"),
+        }
+    }
 }
 
 #[tokio::test]
@@ -565,10 +643,13 @@ async fn docs_are_exempt_from_auth_but_api_is_not() {
 #[tokio::test]
 async fn docs_disabled_returns_404() {
     let app = app_with(StubGateway::default(), None, false);
-    for target in ["/docs", "/openapi.json", "/"] {
+    for target in ["/docs", "/openapi.json"] {
         let response = app.get(target).await;
         assert_eq!(response.status, StatusCode::NOT_FOUND, "target: {target}");
     }
+    // The dashboard is the product UI: ZK_API_DOCS=off does not disable it.
+    let dashboard = app.get("/").await;
+    assert_eq!(dashboard.status, StatusCode::OK);
     // API endpoints are unaffected.
     let health = app.get("/health").await;
     assert_eq!(health.status, StatusCode::OK);
@@ -1109,4 +1190,234 @@ async fn sync_persists_recent_window_and_dedupes() {
     assert_eq!(history.status, StatusCode::OK, "{}", history.text());
     assert!(history.json()["total"].as_u64().unwrap() >= 1);
     assert_eq!(history.json()["events"][0]["status"], "online");
+}
+
+// ---- Phase 3: dashboard data, reports, export ----
+
+/// Seed one device + employee + 3 December punches via probe/download,
+/// returning the admin bearer header value.
+async fn seeded_app() -> (TestApp, String) {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let headers = [("Authorization", admin.as_str())];
+    let probe = app
+        .call(
+            "POST",
+            "/api/v1/devices/probe",
+            r#"{"ip":"192.168.1.201"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(probe.status, StatusCode::OK, "{}", probe.text());
+    let download = app
+        .call("GET", "/api/v1/attendance?ip=192.168.1.201", "", &headers)
+        .await;
+    assert_eq!(download.status, StatusCode::OK, "{}", download.text());
+    (app, admin)
+}
+
+#[tokio::test]
+async fn overview_stats_and_recent_punches() {
+    let (app, admin) = seeded_app().await;
+    let headers = [("Authorization", admin.as_str())];
+    let response = app
+        .call("GET", "/api/v1/stats/overview", "", &headers)
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let body = response.json();
+    assert_eq!(body["devices_total"], 1);
+    assert_eq!(body["devices_online"], 1);
+    assert_eq!(body["employees_total"], 1);
+    assert_eq!(body["recent_punches"].as_array().unwrap().len(), 3);
+    assert_eq!(body["recent_punches"][0]["user_name"], "An");
+    assert_eq!(body["devices"][0]["ip"], "192.168.1.201");
+}
+
+#[tokio::test]
+async fn employees_directory_search_and_paging() {
+    let (app, admin) = seeded_app().await;
+    let headers = [("Authorization", admin.as_str())];
+
+    let all = app
+        .call("GET", "/api/v1/stored/employees", "", &headers)
+        .await;
+    assert_eq!(all.status, StatusCode::OK);
+    assert_eq!(all.json()["total"], 1);
+    assert_eq!(all.json()["employees"][0]["name"], "An");
+    assert_eq!(all.json()["employees"][0]["device_ip"], "192.168.1.201");
+
+    let hit = app
+        .call("GET", "/api/v1/stored/employees?search=an", "", &headers)
+        .await;
+    assert_eq!(hit.json()["total"], 1);
+    let miss = app
+        .call("GET", "/api/v1/stored/employees?search=zzz", "", &headers)
+        .await;
+    assert_eq!(miss.json()["total"], 0);
+    let bad = app
+        .call("GET", "/api/v1/stored/employees?limit=0", "", &headers)
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn stored_attendance_search_matches_name_and_id() {
+    let (app, admin) = seeded_app().await;
+    let headers = [("Authorization", admin.as_str())];
+    for (query, expected) in [("search=An", 3), ("search=1", 3), ("search=zzz", 0)] {
+        let response = app
+            .call(
+                "GET",
+                &format!("/api/v1/stored/attendance?{query}"),
+                "",
+                &headers,
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{query}");
+        assert_eq!(response.json()["total"], expected, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn monthly_report_aggregates_punches() {
+    let (app, admin) = seeded_app().await;
+    let headers = [("Authorization", admin.as_str())];
+    let response = app
+        .call("GET", "/api/v1/reports/monthly?month=2026-12", "", &headers)
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let body = response.json();
+    assert_eq!(body["month"], "2026-12");
+    assert_eq!(body["count"], 1);
+    let row = &body["rows"][0];
+    assert_eq!(row["user_name"], "An");
+    assert_eq!(row["punch_count"], 3);
+    assert_eq!(row["days_present"], 3);
+    assert_eq!(row["first_punch"], "2026-12-01 07:59:00");
+    assert_eq!(row["last_punch"], "2026-12-23 17:30:00");
+
+    let empty = app
+        .call("GET", "/api/v1/reports/monthly?month=2026-11", "", &headers)
+        .await;
+    assert_eq!(empty.json()["count"], 0);
+    for bad_month in ["2026-13", "2026-1", "banana"] {
+        let bad = app
+            .call(
+                "GET",
+                &format!("/api/v1/reports/monthly?month={bad_month}"),
+                "",
+                &headers,
+            )
+            .await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{bad_month}");
+    }
+}
+
+#[tokio::test]
+async fn export_csv_and_xlsx_with_filters_and_audit() {
+    let (app, admin) = seeded_app().await;
+    let headers = [("Authorization", admin.as_str())];
+
+    let csv = app
+        .call(
+            "GET",
+            "/api/v1/export/attendance.csv?from=2026-12-01&to=2026-12-31",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(csv.status, StatusCode::OK, "{}", csv.text());
+    assert_eq!(csv.header("content-type"), Some("text/csv; charset=utf-8"));
+    assert!(csv
+        .header("content-disposition")
+        .is_some_and(|value| value.contains("attendance.csv")));
+    assert!(csv.body.starts_with(b"\xEF\xBB\xBF"), "CSV must carry BOM");
+    let text = csv.text();
+    assert!(text.contains("timestamp,device_ip,device_port,user_id,user_name"));
+    assert!(text.contains("2026-12-23 17:30:00,192.168.1.201,4370,1,An"));
+    assert_eq!(text.matches("192.168.1.201").count(), 3);
+
+    let filtered = app
+        .call(
+            "GET",
+            "/api/v1/export/attendance.csv?search=zzz",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(filtered.text().matches("192.168.1.201").count(), 0);
+
+    let xlsx = app
+        .call("GET", "/api/v1/export/attendance.xlsx", "", &headers)
+        .await;
+    assert_eq!(xlsx.status, StatusCode::OK);
+    assert_eq!(
+        xlsx.header("content-type"),
+        Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    );
+    assert!(xlsx.body.starts_with(b"PK\x03\x04"), "xlsx is a zip");
+
+    // Exports are audit-logged.
+    let audit = app.call("GET", "/api/v1/audit-log", "", &headers).await;
+    let audit_body = audit.json();
+    let actions: Vec<&str> = audit_body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["action"].as_str())
+        .collect();
+    assert!(actions.contains(&"export_attendance"), "{actions:?}");
+}
+
+#[tokio::test]
+async fn dashboard_endpoints_require_auth_and_allow_viewer() {
+    let (app, admin) = seeded_app().await;
+    // No credentials after setup: 401 everywhere, dashboard HTML exempt.
+    for target in [
+        "/api/v1/stats/overview",
+        "/api/v1/stored/employees",
+        "/api/v1/reports/monthly",
+        "/api/v1/export/attendance.csv",
+        "/api/v1/export/attendance.xlsx",
+    ] {
+        assert_eq!(
+            app.get(target).await.status,
+            StatusCode::UNAUTHORIZED,
+            "{target}"
+        );
+    }
+    assert_eq!(app.get("/").await.status, StatusCode::OK);
+
+    // Viewer: read + export allowed.
+    let headers = [("Authorization", admin.as_str())];
+    app.call(
+        "POST",
+        "/api/v1/users",
+        r#"{"username":"viewer","password":"viewer-password","role":"viewer"}"#,
+        &headers,
+    )
+    .await;
+    let login = app
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            r#"{"username":"viewer","password":"viewer-password"}"#,
+            &[],
+        )
+        .await;
+    let viewer = format!("Bearer {}", login.json()["token"].as_str().unwrap());
+    let viewer_headers = [("Authorization", viewer.as_str())];
+    for target in [
+        "/api/v1/stats/overview",
+        "/api/v1/stored/employees",
+        "/api/v1/reports/monthly?month=2026-12",
+        "/api/v1/export/attendance.csv",
+        "/api/v1/export/attendance.xlsx",
+    ] {
+        assert_eq!(
+            app.call("GET", target, "", &viewer_headers).await.status,
+            StatusCode::OK,
+            "{target}"
+        );
+    }
 }

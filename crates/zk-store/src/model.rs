@@ -205,6 +205,9 @@ pub struct AttendanceFilter {
     pub to: Option<String>,
     pub device_ip: Option<String>,
     pub user_id_on_device: Option<String>,
+    /// Free-text search over employee name and on-device user id
+    /// (substring, case-insensitive for ASCII).
+    pub search: Option<String>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -218,4 +221,29 @@ pub struct AuditEntry {
     pub actor: String,
     pub action: String,
     pub detail: String,
+}
+
+/// Aggregate counters for the dashboard overview. `today`/`month`
+/// bounds are computed by the caller (device-clock local dates).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct OverviewStats {
+    pub devices_total: i64,
+    pub devices_online: i64,
+    pub employees_total: i64,
+    pub punches_today: i64,
+    pub punches_this_month: i64,
+}
+
+/// One row of the monthly summary: punches of one employee (on one
+/// device) aggregated over one calendar month.
+#[derive(Debug, Clone, Serialize)]
+pub struct MonthlySummaryRow {
+    pub device_ip: String,
+    pub device_port: u16,
+    pub user_id_on_device: String,
+    pub user_name: Option<String>,
+    pub punch_count: i64,
+    pub days_present: i64,
+    pub first_punch: String,
+    pub last_punch: String,
 }

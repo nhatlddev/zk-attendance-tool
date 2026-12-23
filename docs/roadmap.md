@@ -117,16 +117,21 @@ Crates:
 - [x] Device online/offline status tracking and history
 - [x] Webhooks for new punches (optional, signed payloads)
 
-### Phase 3 — Friendly web UI
+### Phase 3 — Friendly web UI ✅
 
-- [ ] Embedded dashboard (same single binary): login, device list,
-      live attendance feed, employee directory
-- [ ] Attendance explorer: filter/search by employee, device, date;
-      monthly summaries
-- [ ] Export to Excel/CSV from the web UI and API
-- [ ] Admin screens: users, API keys, audit log
-- [ ] 4-language UI matching the desktop app and docs page
-- [ ] Desktop GUI polish for visual consistency
+- [x] Embedded dashboard at `/` (same single binary): login +
+      first-admin setup, overview counters, device list with
+      scan/probe/sync actions, live attendance feed, employee
+      directory
+- [x] Attendance explorer: filter/search by employee, device, date;
+      monthly summaries (`GET /api/v1/reports/monthly`)
+- [x] Export to Excel/CSV from the web UI and API
+      (`GET /api/v1/export/attendance.csv|.xlsx`, audit-logged)
+- [x] Admin screens: users, API keys, audit log
+- [x] 4-language UI matching the desktop app and docs page
+      (i18n parity enforced by tests)
+- [ ] Desktop GUI polish for visual consistency (deferred; web UI
+      is the primary surface now)
 
 ### Phase 4 — Packaging and operations
 

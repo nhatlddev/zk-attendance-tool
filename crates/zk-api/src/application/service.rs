@@ -8,6 +8,8 @@
 //! append an audit-log entry naming the actor.
 
 use std::net::Ipv4Addr;
+
+use chrono::Datelike;
 use std::sync::Arc;
 
 use zk_core::model::{DeviceInfo, RecordSource};
@@ -15,9 +17,11 @@ use zk_core::net::{self, DEFAULT_PORT};
 use zk_store::{AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, Store};
 
 use super::dto::{
-    AttendanceResponse, DeviceUserDto, HealthResponse, ProbeRequest, ProbeResponse, ScanResponse,
-    StatusHistoryResponse, StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
+    AttendanceResponse, DeviceUserDto, EmployeesResponse, HealthResponse, MonthlyReportResponse,
+    OverviewResponse, ProbeRequest, ProbeResponse, ScanResponse, StatusHistoryResponse,
+    StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
 };
+use super::export;
 use super::live::{LiveHub, LiveStreamEvent};
 use super::sync::{SyncResponse, SyncService, SyncStatusResponse};
 use super::webhook::{WebhookConfig, WebhookNotifier};
@@ -32,6 +36,8 @@ pub const MAX_SCAN_HOSTS: usize = 4_096;
 /// Default/max page sizes for stored-attendance queries.
 pub const DEFAULT_PAGE_LIMIT: u32 = 200;
 pub const MAX_PAGE_LIMIT: u32 = 5_000;
+/// Hard cap for one export file; narrow the filters beyond this.
+pub const MAX_EXPORT_ROWS: i64 = 100_000;
 
 /// The device use-cases: gateway port + store + configured defaults.
 /// All methods are blocking; the http layer runs them via
@@ -342,7 +348,8 @@ impl DeviceService {
         })
     }
 
-    /// Persisted attendance records, filtered and paged.
+    /// Persisted attendance records, filtered and paged. `search`
+    /// matches employee name or on-device user id (substring).
     #[allow(clippy::too_many_arguments)]
     pub fn stored_attendance(
         &self,
@@ -350,17 +357,10 @@ impl DeviceService {
         to: Option<&str>,
         ip: Option<&str>,
         user_id: Option<&str>,
+        search: Option<&str>,
         limit: Option<&str>,
         offset: Option<&str>,
     ) -> Result<StoredAttendanceResponse, ApiError> {
-        let from = from.map(|raw| normalize_bound(raw, false)).transpose()?;
-        let to = to.map(|raw| normalize_bound(raw, true)).transpose()?;
-        if let (Some(from), Some(to)) = (&from, &to) {
-            if from > to {
-                return Err(ApiError::bad_request("from must not be after to"));
-            }
-        }
-        let device_ip = ip.map(parse_ip).transpose()?;
         let limit = parse_page_value(limit, "limit", DEFAULT_PAGE_LIMIT)?;
         if limit == 0 || limit > MAX_PAGE_LIMIT {
             return Err(ApiError::bad_request(format!(
@@ -368,14 +368,8 @@ impl DeviceService {
             )));
         }
         let offset = parse_page_value(offset, "offset", 0)?;
-        let (records, total) = self.store.list_attendance(&AttendanceFilter {
-            from,
-            to,
-            device_ip,
-            user_id_on_device: user_id.map(str::to_string),
-            limit,
-            offset,
-        })?;
+        let filter = attendance_filter(from, to, ip, user_id, search, limit, offset)?;
+        let (records, total) = self.store.list_attendance(&filter)?;
         Ok(StoredAttendanceResponse {
             total,
             count: records.len(),
@@ -385,12 +379,177 @@ impl DeviceService {
         })
     }
 
+    // ---- dashboard / reports (Phase 3; viewer role and up) ----
+
+    /// Dashboard home counters, recent punches and device states.
+    /// "Today"/"this month" use the server's local date, matching the
+    /// device-clock timestamps punches carry.
+    pub fn overview(&self) -> Result<OverviewResponse, ApiError> {
+        let now = chrono::Local::now();
+        let stats = self.store.overview_stats(
+            &now.format("%Y-%m-%d").to_string(),
+            &now.format("%Y-%m").to_string(),
+        )?;
+        let (recent_punches, _) = self.store.list_attendance(&AttendanceFilter {
+            limit: 10,
+            ..Default::default()
+        })?;
+        Ok(OverviewResponse {
+            stats,
+            recent_punches,
+            devices: self.store.list_devices()?,
+        })
+    }
+
+    /// Employee directory across devices, with free-text search.
+    pub fn stored_employees(
+        &self,
+        search: Option<&str>,
+        limit: Option<&str>,
+        offset: Option<&str>,
+    ) -> Result<EmployeesResponse, ApiError> {
+        let limit = parse_page_value(limit, "limit", DEFAULT_PAGE_LIMIT)?;
+        if limit == 0 || limit > MAX_PAGE_LIMIT {
+            return Err(ApiError::bad_request(format!(
+                "limit must be between 1 and {MAX_PAGE_LIMIT}"
+            )));
+        }
+        let offset = parse_page_value(offset, "offset", 0)?;
+        let search = search.map(str::trim).filter(|text| !text.is_empty());
+        let (employees, total) = self.store.search_employees(search, limit, offset)?;
+        Ok(EmployeesResponse {
+            total,
+            count: employees.len(),
+            limit,
+            offset,
+            employees,
+        })
+    }
+
+    /// Monthly summary for `month=YYYY-MM` (defaults to current month).
+    pub fn monthly_report(&self, month: Option<&str>) -> Result<MonthlyReportResponse, ApiError> {
+        let month = match month {
+            Some(raw) => raw.trim().to_string(),
+            None => chrono::Local::now().format("%Y-%m").to_string(),
+        };
+        let (from, to) = month_bounds(&month)?;
+        let rows = self.store.monthly_summary(&from, &to)?;
+        Ok(MonthlyReportResponse {
+            month,
+            count: rows.len(),
+            rows,
+        })
+    }
+
+    /// Export stored attendance as CSV or XLSX bytes, honoring the
+    /// same filters as the explorer. Viewer role may export (read);
+    /// every export is audit-logged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_attendance(
+        &self,
+        actor: &str,
+        format: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+        ip: Option<&str>,
+        user_id: Option<&str>,
+        search: Option<&str>,
+    ) -> Result<Vec<u8>, ApiError> {
+        let filter = attendance_filter(from, to, ip, user_id, search, MAX_EXPORT_ROWS as u32, 0)?;
+        let (records, total) = self.store.list_attendance(&filter)?;
+        if total > MAX_EXPORT_ROWS {
+            return Err(ApiError::bad_request(format!(
+                "export matches {total} rows, limit is {MAX_EXPORT_ROWS}; narrow the filters"
+            )));
+        }
+        let bytes = match format {
+            "csv" => export::attendance_csv(&records),
+            "xlsx" => export::attendance_xlsx(&records)?,
+            other => {
+                return Err(ApiError::bad_request(format!(
+                    "unsupported export format: {other}"
+                )))
+            }
+        };
+        self.audit(
+            actor,
+            "export_attendance",
+            &format!(
+                "{format}: {} rows (from={} to={} ip={} search={})",
+                records.len(),
+                from.unwrap_or("-"),
+                to.unwrap_or("-"),
+                ip.unwrap_or("-"),
+                search.unwrap_or("-"),
+            ),
+        );
+        Ok(bytes)
+    }
+
     /// Best-effort audit append (see `AuthService::audit`).
     fn audit(&self, actor: &str, action: &str, detail: &str) {
         if let Err(err) = self.store.audit(actor, action, detail) {
             eprintln!("zk-api: audit log write failed ({action}): {err}");
         }
     }
+}
+
+/// Validate explorer/export filter params into a store filter.
+#[allow(clippy::too_many_arguments)]
+fn attendance_filter(
+    from: Option<&str>,
+    to: Option<&str>,
+    ip: Option<&str>,
+    user_id: Option<&str>,
+    search: Option<&str>,
+    limit: u32,
+    offset: u32,
+) -> Result<AttendanceFilter, ApiError> {
+    let from = from.map(|raw| normalize_bound(raw, false)).transpose()?;
+    let to = to.map(|raw| normalize_bound(raw, true)).transpose()?;
+    if let (Some(from), Some(to)) = (&from, &to) {
+        if from > to {
+            return Err(ApiError::bad_request("from must not be after to"));
+        }
+    }
+    Ok(AttendanceFilter {
+        from,
+        to,
+        device_ip: ip.map(parse_ip).transpose()?,
+        user_id_on_device: user_id
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string),
+        search: search
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string),
+        limit,
+        offset,
+    })
+}
+
+/// `YYYY-MM` -> inclusive normalized timestamp bounds for that month.
+fn month_bounds(month: &str) -> Result<(String, String), ApiError> {
+    let first = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d")
+        .map_err(|_| ApiError::bad_request(format!("invalid month: {month} (expected YYYY-MM)")))?;
+    // Canonical form check rejects e.g. 2026-13 or 2026-1.
+    if first.format("%Y-%m").to_string() != month {
+        return Err(ApiError::bad_request(format!(
+            "invalid month: {month} (expected YYYY-MM)"
+        )));
+    }
+    let next = if first.month() == 12 {
+        chrono::NaiveDate::from_ymd_opt(first.year() + 1, 1, 1)
+    } else {
+        chrono::NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
+    }
+    .ok_or_else(|| ApiError::bad_request(format!("invalid month: {month}")))?;
+    let last = next - chrono::Duration::days(1);
+    Ok((
+        format!("{} 00:00:00", first.format("%Y-%m-%d")),
+        format!("{} 23:59:59", last.format("%Y-%m-%d")),
+    ))
 }
 
 /// Map a probed/scanned device onto its stored form. Empty strings are
@@ -483,6 +642,21 @@ mod tests {
             "2026-12-15 08:30:00"
         );
         assert!(normalize_bound("15-12-2026", false).is_err());
+    }
+
+    #[test]
+    fn month_bounds_cover_calendar_months() {
+        assert_eq!(
+            month_bounds("2026-12").unwrap(),
+            (
+                "2026-12-01 00:00:00".to_string(),
+                "2026-12-31 23:59:59".to_string()
+            )
+        );
+        assert_eq!(month_bounds("2028-02").unwrap().1, "2028-02-29 23:59:59");
+        assert!(month_bounds("2026-13").is_err());
+        assert!(month_bounds("2026-1").is_err());
+        assert!(month_bounds("banana").is_err());
     }
 
     #[test]

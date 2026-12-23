@@ -333,3 +333,74 @@ fn migration_v1_database_upgrades_to_v2() {
     }
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn reports_overview_employees_monthly_and_search() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_device(&DeviceUpsert {
+            ip: "192.168.1.201".to_string(),
+            port: 4370,
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .upsert_employees(
+            "192.168.1.201",
+            4370,
+            &[
+                ("1".to_string(), "An Nguyen".to_string()),
+                ("2".to_string(), "Binh Tran".to_string()),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_attendance(&[
+            record("1", "2026-12-01 07:59:00", 0),
+            record("1", "2026-12-01 17:30:00", 1),
+            record("1", "2026-12-23 08:01:00", 0),
+            record("2", "2026-12-23 08:05:00", 0),
+            record("2", "2026-11-30 08:05:00", 0),
+        ])
+        .unwrap();
+
+    let stats = store.overview_stats("2026-12-23", "2026-12").unwrap();
+    assert_eq!(stats.devices_total, 1);
+    assert_eq!(stats.devices_online, 1);
+    assert_eq!(stats.employees_total, 2);
+    assert_eq!(stats.punches_today, 2);
+    assert_eq!(stats.punches_this_month, 4);
+
+    let (page, total) = store.search_employees(Some("nguyen"), 10, 0).unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(page[0].user_id_on_device, "1");
+    let (_, total) = store.search_employees(Some("192.168"), 10, 0).unwrap();
+    assert_eq!(total, 2);
+    // LIKE wildcards in the search term are literal, not patterns.
+    let (_, total) = store.search_employees(Some("%"), 10, 0).unwrap();
+    assert_eq!(total, 0);
+
+    let rows = store
+        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59")
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    let an = rows
+        .iter()
+        .find(|row| row.user_id_on_device == "1")
+        .unwrap();
+    assert_eq!(an.user_name.as_deref(), Some("An Nguyen"));
+    assert_eq!(an.punch_count, 3);
+    assert_eq!(an.days_present, 2);
+    assert_eq!(an.first_punch, "2026-12-01 07:59:00");
+    assert_eq!(an.last_punch, "2026-12-23 08:01:00");
+
+    // Attendance search matches employee name and on-device id.
+    let (_, total) = store
+        .list_attendance(&AttendanceFilter {
+            search: Some("binh".to_string()),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(total, 2);
+}

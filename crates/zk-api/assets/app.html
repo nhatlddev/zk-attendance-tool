@@ -1,0 +1,1238 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zk-attendance — Dashboard</title>
+<style>
+  :root{--bg:#f6f7f9;--surface:#fff;--border:#dde1e7;--text:#1c2430;--muted:#5b6675;
+    --accent:#1668dc;--accent-dark:#0f52b4;--ok:#0e7c4a;--err:#c0362c;--warn:#b25e09;
+    --chip:#eef1f5;--radius:10px}
+  @media (prefers-color-scheme:dark){:root{--bg:#11161d;--surface:#1a212c;--border:#2c3644;
+    --text:#e6ecf3;--muted:#9aa7b8;--accent:#4d94ff;--accent-dark:#2f7bf0;--chip:#232e3d}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+  a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+  .layout{display:grid;grid-template-columns:clamp(230px,17vw,300px) minmax(0,1fr);width:100%;min-height:100vh}
+  aside{position:sticky;top:0;height:100vh;overflow:auto;padding:22px 18px;
+    border-right:1px solid var(--border);background:var(--surface)}
+  aside h1{font-size:21px;margin:0}
+  .tagline{color:var(--muted);font-size:13px;margin:2px 0 18px}
+  nav a{display:block;padding:8px 10px;border-radius:8px;color:var(--text);font-size:14.5px}
+  nav a:hover{background:var(--chip);text-decoration:none}
+  nav a.active{background:var(--chip);font-weight:700;color:var(--accent)}
+  .side-block{border-top:1px solid var(--border);padding:14px 0;margin-top:14px}
+  .side-block .label{font-size:12px;font-weight:700;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+  .langs{display:flex;gap:6px;flex-wrap:wrap}
+  .langs button{padding:6px 10px;font-size:13px}
+  .langs button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+  main{padding:26px clamp(20px,3vw,52px) 60px;min-width:0;width:100%}
+  h2{font-size:22px;margin:0 0 6px}h3{font-size:16px;margin:20px 0 8px}
+  .hint{color:var(--muted);font-size:13.5px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:18px 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+  .card .num{font-size:30px;font-weight:800;line-height:1.1}
+  .card .cap{color:var(--muted);font-size:13px;margin-top:2px}
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+    padding:16px;margin:14px 0}
+  .tablewrap{overflow:auto}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{border-bottom:1px solid var(--border);padding:8px 10px;text-align:left;vertical-align:top;white-space:nowrap}
+  th{color:var(--muted);font-size:12.5px;text-transform:uppercase;letter-spacing:.04em}
+  .badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12.5px;font-weight:700}
+  .badge.online{background:rgba(14,124,74,.14);color:var(--ok)}
+  .badge.offline{background:rgba(192,54,44,.13);color:var(--err)}
+  .badge.unknown{background:var(--chip);color:var(--muted)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#b8c0cb;margin-right:6px}
+  .dot.ok{background:var(--ok)}.dot.err{background:var(--err)}.dot.warn{background:var(--warn)}
+  button{border:1px solid var(--border);background:var(--surface);color:var(--text);
+    border-radius:8px;padding:8px 14px;font:600 14px inherit;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--muted)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.primary:hover:not(:disabled){background:var(--accent-dark)}
+  button.danger{color:var(--err)}
+  button:disabled{opacity:.55;cursor:wait}
+  button.small{padding:4px 10px;font-size:13px}
+  input,select{border:1px solid var(--border);border-radius:8px;padding:8px 10px;
+    font:14px inherit;background:var(--surface);color:var(--text)}
+  input:focus,select:focus{outline:2px solid var(--accent);border-color:transparent}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:14px 0}
+  .field{display:flex;flex-direction:column;gap:4px}
+  .field label{font-size:13px;font-weight:600;color:var(--muted)}
+  .pager{display:flex;gap:10px;align-items:center;margin-top:12px}
+  .error-box{border:1px solid var(--err);color:var(--err);border-radius:var(--radius);
+    padding:12px 16px;margin:14px 0;background:var(--surface)}
+  .ok-box{border:1px solid var(--ok);color:var(--ok);border-radius:var(--radius);
+    padding:12px 16px;margin:14px 0;background:var(--surface);word-break:break-all}
+  .feed{list-style:none;margin:0;padding:0}
+  .feed li{padding:9px 4px;border-bottom:1px solid var(--border);display:flex;gap:12px;flex-wrap:wrap}
+  .feed .when{color:var(--muted);font-variant-numeric:tabular-nums}
+  .login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .login-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+    padding:30px;width:min(400px,100%)}
+  .login-card h1{margin:0 0 4px;font-size:24px}
+  .login-card .field{margin:12px 0}
+  .login-card input{width:100%}
+  .login-card button.primary{width:100%;padding:11px;margin-top:6px}
+  .login-card .switch{margin-top:14px;text-align:center;font-size:14px}
+  .login-card .langs{justify-content:center;margin-top:18px}
+  .tabs{display:flex;gap:8px;margin:14px 0}
+  .tabs button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+  code{background:var(--chip);padding:1px 6px;border-radius:6px;font:13px ui-monospace,Consolas,monospace}
+  @media (max-width:820px){.layout{grid-template-columns:1fr}
+    aside{position:static;height:auto;border-right:none;border-bottom:1px solid var(--border)}
+    main{padding:20px}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+// <i18n>
+const I18N = {
+  "en": {
+    "appName": "zk-attendance",
+    "tagline": "Attendance dashboard",
+    "navOverview": "Overview",
+    "navDevices": "Devices",
+    "navLive": "Live trace",
+    "navAttendance": "Attendance",
+    "navEmployees": "Employees",
+    "navAdmin": "Admin",
+    "navDocs": "API docs",
+    "login": "Log in",
+    "logout": "Log out",
+    "setup": "Create first admin",
+    "setupHint": "First run: create the admin account to get started.",
+    "loginHint": "Log in to view attendance data.",
+    "username": "Username",
+    "password": "Password",
+    "haveAccount": "Already have an account? Log in",
+    "firstRun": "First run? Create the admin account",
+    "loggedInAs": "Signed in as",
+    "roleAdmin": "admin",
+    "roleViewer": "viewer",
+    "loading": "Loading…",
+    "error": "Error",
+    "retry": "Retry",
+    "refresh": "Refresh",
+    "search": "Search",
+    "searchNameId": "Search name or ID…",
+    "prev": "Previous",
+    "next": "Next",
+    "pageInfo": "Showing {from}–{to} of {total}",
+    "noData": "No data yet.",
+    "devicesOnline": "Devices online",
+    "employeesTotal": "Employees",
+    "punchesToday": "Punches today",
+    "punchesMonth": "Punches this month",
+    "recentPunches": "Recent punches",
+    "deviceStatus": "Device status",
+    "colTime": "Time",
+    "colDevice": "Device",
+    "colEmployee": "Employee",
+    "colUserId": "User ID",
+    "colStatus": "Status",
+    "colPunch": "Punch",
+    "colSource": "Source",
+    "colName": "Name",
+    "colModel": "Model",
+    "colLastSeen": "Last seen",
+    "colLastSync": "Last sync",
+    "colLastError": "Last error",
+    "colActions": "Actions",
+    "colPrivilege": "Privilege",
+    "colUpdated": "Updated",
+    "online": "online",
+    "offline": "offline",
+    "unknown": "unknown",
+    "scan": "Scan range",
+    "scanRange": "Range (CIDR)",
+    "probe": "Probe",
+    "syncNow": "Sync now",
+    "syncAll": "Sync all",
+    "history": "History",
+    "trace": "Trace",
+    "ip": "IP address",
+    "port": "Port",
+    "working": "Working…",
+    "done": "Done",
+    "foundDevices": "Found {n} device(s)",
+    "syncResult": "Synced {ok}/{total} device(s), {stored} new record(s)",
+    "liveStart": "Start trace",
+    "liveStop": "Stop",
+    "liveIdle": "Not tracing",
+    "liveConnecting": "Connecting…",
+    "liveActive": "Live",
+    "liveReconnecting": "Reconnecting…",
+    "liveStopped": "Stopped",
+    "liveFeed": "Live punches",
+    "liveHint": "Pick a known device or enter an IP, then start the trace. Punches appear here in realtime and are saved automatically.",
+    "manualIp": "Manual IP",
+    "fromDate": "From",
+    "toDate": "To",
+    "allDevices": "All devices",
+    "apply": "Apply",
+    "exportCsv": "Export CSV",
+    "exportExcel": "Export Excel",
+    "records": "Records",
+    "monthly": "Monthly summary",
+    "month": "Month",
+    "colPunchCount": "Punches",
+    "colDaysPresent": "Days present",
+    "colFirstPunch": "First punch",
+    "colLastPunch": "Last punch",
+    "users": "Users",
+    "createUser": "Create user",
+    "role": "Role",
+    "createdAt": "Created",
+    "delete": "Delete",
+    "confirmDelete": "Delete this item?",
+    "apiKeys": "API keys",
+    "createKey": "Create API key",
+    "keyName": "Key name",
+    "keyShownOnce": "Copy this key now — it is shown only once:",
+    "revoke": "Revoke",
+    "revoked": "revoked",
+    "lastUsed": "Last used",
+    "auditLog": "Audit log",
+    "colActor": "Actor",
+    "colAction": "Action",
+    "colDetail": "Detail",
+    "viewerReadOnly": "Viewer role: read-only.",
+    "overviewHint": "Live counters from stored data. Scan or sync devices to populate."
+  },
+  "vi": {
+    "appName": "zk-attendance",
+    "tagline": "Bảng điều khiển chấm công",
+    "navOverview": "Tổng quan",
+    "navDevices": "Thiết bị",
+    "navLive": "Trace trực tiếp",
+    "navAttendance": "Chấm công",
+    "navEmployees": "Nhân viên",
+    "navAdmin": "Quản trị",
+    "navDocs": "Tài liệu API",
+    "login": "Đăng nhập",
+    "logout": "Đăng xuất",
+    "setup": "Tạo admin đầu tiên",
+    "setupHint": "Lần đầu chạy: tạo tài khoản admin để bắt đầu.",
+    "loginHint": "Đăng nhập để xem dữ liệu chấm công.",
+    "username": "Tên đăng nhập",
+    "password": "Mật khẩu",
+    "haveAccount": "Đã có tài khoản? Đăng nhập",
+    "firstRun": "Lần đầu chạy? Tạo tài khoản admin",
+    "loggedInAs": "Đã đăng nhập:",
+    "roleAdmin": "admin",
+    "roleViewer": "viewer",
+    "loading": "Đang tải…",
+    "error": "Lỗi",
+    "retry": "Thử lại",
+    "refresh": "Làm mới",
+    "search": "Tìm kiếm",
+    "searchNameId": "Tìm theo tên hoặc mã…",
+    "prev": "Trước",
+    "next": "Tiếp",
+    "pageInfo": "Hiển thị {from}–{to} / {total}",
+    "noData": "Chưa có dữ liệu.",
+    "devicesOnline": "Thiết bị online",
+    "employeesTotal": "Nhân viên",
+    "punchesToday": "Lượt chấm hôm nay",
+    "punchesMonth": "Lượt chấm tháng này",
+    "recentPunches": "Chấm công gần đây",
+    "deviceStatus": "Trạng thái thiết bị",
+    "colTime": "Thời gian",
+    "colDevice": "Thiết bị",
+    "colEmployee": "Nhân viên",
+    "colUserId": "Mã NV",
+    "colStatus": "Trạng thái",
+    "colPunch": "Vào/Ra",
+    "colSource": "Nguồn",
+    "colName": "Tên",
+    "colModel": "Model",
+    "colLastSeen": "Thấy lần cuối",
+    "colLastSync": "Đồng bộ cuối",
+    "colLastError": "Lỗi cuối",
+    "colActions": "Thao tác",
+    "colPrivilege": "Quyền",
+    "colUpdated": "Cập nhật",
+    "online": "online",
+    "offline": "offline",
+    "unknown": "chưa rõ",
+    "scan": "Quét dải mạng",
+    "scanRange": "Dải mạng (CIDR)",
+    "probe": "Probe",
+    "syncNow": "Đồng bộ ngay",
+    "syncAll": "Đồng bộ tất cả",
+    "history": "Lịch sử",
+    "trace": "Trace",
+    "ip": "Địa chỉ IP",
+    "port": "Cổng",
+    "working": "Đang xử lý…",
+    "done": "Xong",
+    "foundDevices": "Tìm thấy {n} thiết bị",
+    "syncResult": "Đã đồng bộ {ok}/{total} thiết bị, {stored} bản ghi mới",
+    "liveStart": "Bắt đầu trace",
+    "liveStop": "Dừng",
+    "liveIdle": "Chưa trace",
+    "liveConnecting": "Đang kết nối…",
+    "liveActive": "Đang live",
+    "liveReconnecting": "Đang kết nối lại…",
+    "liveStopped": "Đã dừng",
+    "liveFeed": "Chấm công trực tiếp",
+    "liveHint": "Chọn thiết bị đã biết hoặc nhập IP, rồi bắt đầu trace. Lượt chấm hiện realtime tại đây và được lưu tự động.",
+    "manualIp": "Nhập IP thủ công",
+    "fromDate": "Từ ngày",
+    "toDate": "Đến ngày",
+    "allDevices": "Tất cả thiết bị",
+    "apply": "Áp dụng",
+    "exportCsv": "Xuất CSV",
+    "exportExcel": "Xuất Excel",
+    "records": "Bản ghi",
+    "monthly": "Tổng hợp tháng",
+    "month": "Tháng",
+    "colPunchCount": "Số lượt chấm",
+    "colDaysPresent": "Ngày có mặt",
+    "colFirstPunch": "Lượt đầu tháng",
+    "colLastPunch": "Lượt cuối tháng",
+    "users": "Người dùng",
+    "createUser": "Tạo người dùng",
+    "role": "Vai trò",
+    "createdAt": "Ngày tạo",
+    "delete": "Xóa",
+    "confirmDelete": "Xóa mục này?",
+    "apiKeys": "API key",
+    "createKey": "Tạo API key",
+    "keyName": "Tên key",
+    "keyShownOnce": "Copy key này ngay — chỉ hiện một lần:",
+    "revoke": "Thu hồi",
+    "revoked": "đã thu hồi",
+    "lastUsed": "Dùng lần cuối",
+    "auditLog": "Nhật ký kiểm tra",
+    "colActor": "Người thực hiện",
+    "colAction": "Hành động",
+    "colDetail": "Chi tiết",
+    "viewerReadOnly": "Vai trò viewer: chỉ xem.",
+    "overviewHint": "Số liệu trực tiếp từ dữ liệu đã lưu. Quét hoặc đồng bộ thiết bị để có dữ liệu."
+  },
+  "zh-CN": {
+    "appName": "zk-attendance",
+    "tagline": "考勤仪表盘",
+    "navOverview": "总览",
+    "navDevices": "设备",
+    "navLive": "实时追踪",
+    "navAttendance": "考勤记录",
+    "navEmployees": "员工",
+    "navAdmin": "管理",
+    "navDocs": "API 文档",
+    "login": "登录",
+    "logout": "退出登录",
+    "setup": "创建首个管理员",
+    "setupHint": "首次运行：创建管理员账户以开始使用。",
+    "loginHint": "登录后查看考勤数据。",
+    "username": "用户名",
+    "password": "密码",
+    "haveAccount": "已有账户？登录",
+    "firstRun": "首次运行？创建管理员账户",
+    "loggedInAs": "已登录：",
+    "roleAdmin": "管理员",
+    "roleViewer": "查看者",
+    "loading": "加载中…",
+    "error": "错误",
+    "retry": "重试",
+    "refresh": "刷新",
+    "search": "搜索",
+    "searchNameId": "按姓名或编号搜索…",
+    "prev": "上一页",
+    "next": "下一页",
+    "pageInfo": "显示 {from}–{to}，共 {total} 条",
+    "noData": "暂无数据。",
+    "devicesOnline": "在线设备",
+    "employeesTotal": "员工总数",
+    "punchesToday": "今日打卡",
+    "punchesMonth": "本月打卡",
+    "recentPunches": "最近打卡",
+    "deviceStatus": "设备状态",
+    "colTime": "时间",
+    "colDevice": "设备",
+    "colEmployee": "员工",
+    "colUserId": "用户编号",
+    "colStatus": "状态",
+    "colPunch": "进/出",
+    "colSource": "来源",
+    "colName": "名称",
+    "colModel": "型号",
+    "colLastSeen": "最后在线",
+    "colLastSync": "最后同步",
+    "colLastError": "最后错误",
+    "colActions": "操作",
+    "colPrivilege": "权限",
+    "colUpdated": "更新时间",
+    "online": "在线",
+    "offline": "离线",
+    "unknown": "未知",
+    "scan": "扫描网段",
+    "scanRange": "网段 (CIDR)",
+    "probe": "探测",
+    "syncNow": "立即同步",
+    "syncAll": "同步全部",
+    "history": "历史",
+    "trace": "追踪",
+    "ip": "IP 地址",
+    "port": "端口",
+    "working": "处理中…",
+    "done": "完成",
+    "foundDevices": "发现 {n} 台设备",
+    "syncResult": "已同步 {ok}/{total} 台设备，新增 {stored} 条记录",
+    "liveStart": "开始追踪",
+    "liveStop": "停止",
+    "liveIdle": "未追踪",
+    "liveConnecting": "连接中…",
+    "liveActive": "实时中",
+    "liveReconnecting": "重新连接中…",
+    "liveStopped": "已停止",
+    "liveFeed": "实时打卡",
+    "liveHint": "选择已知设备或输入 IP，然后开始追踪。打卡将实时显示并自动保存。",
+    "manualIp": "手动输入 IP",
+    "fromDate": "开始日期",
+    "toDate": "结束日期",
+    "allDevices": "全部设备",
+    "apply": "应用",
+    "exportCsv": "导出 CSV",
+    "exportExcel": "导出 Excel",
+    "records": "记录",
+    "monthly": "月度汇总",
+    "month": "月份",
+    "colPunchCount": "打卡次数",
+    "colDaysPresent": "出勤天数",
+    "colFirstPunch": "本月首次",
+    "colLastPunch": "本月末次",
+    "users": "用户",
+    "createUser": "创建用户",
+    "role": "角色",
+    "createdAt": "创建时间",
+    "delete": "删除",
+    "confirmDelete": "确定删除此项？",
+    "apiKeys": "API 密钥",
+    "createKey": "创建 API 密钥",
+    "keyName": "密钥名称",
+    "keyShownOnce": "请立即复制此密钥——仅显示一次：",
+    "revoke": "吊销",
+    "revoked": "已吊销",
+    "lastUsed": "最后使用",
+    "auditLog": "审计日志",
+    "colActor": "操作者",
+    "colAction": "动作",
+    "colDetail": "详情",
+    "viewerReadOnly": "查看者角色：只读。",
+    "overviewHint": "来自已存储数据的实时计数。扫描或同步设备以填充数据。"
+  },
+  "zh-TW": {
+    "appName": "zk-attendance",
+    "tagline": "考勤儀表板",
+    "navOverview": "總覽",
+    "navDevices": "設備",
+    "navLive": "即時追蹤",
+    "navAttendance": "考勤記錄",
+    "navEmployees": "員工",
+    "navAdmin": "管理",
+    "navDocs": "API 文件",
+    "login": "登入",
+    "logout": "登出",
+    "setup": "建立首位管理員",
+    "setupHint": "首次執行：建立管理員帳號以開始使用。",
+    "loginHint": "登入後查看考勤資料。",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "haveAccount": "已有帳號？登入",
+    "firstRun": "首次執行？建立管理員帳號",
+    "loggedInAs": "已登入：",
+    "roleAdmin": "管理員",
+    "roleViewer": "檢視者",
+    "loading": "載入中…",
+    "error": "錯誤",
+    "retry": "重試",
+    "refresh": "重新整理",
+    "search": "搜尋",
+    "searchNameId": "依姓名或編號搜尋…",
+    "prev": "上一頁",
+    "next": "下一頁",
+    "pageInfo": "顯示 {from}–{to}，共 {total} 筆",
+    "noData": "尚無資料。",
+    "devicesOnline": "線上設備",
+    "employeesTotal": "員工總數",
+    "punchesToday": "今日打卡",
+    "punchesMonth": "本月打卡",
+    "recentPunches": "最近打卡",
+    "deviceStatus": "設備狀態",
+    "colTime": "時間",
+    "colDevice": "設備",
+    "colEmployee": "員工",
+    "colUserId": "使用者編號",
+    "colStatus": "狀態",
+    "colPunch": "進/出",
+    "colSource": "來源",
+    "colName": "名稱",
+    "colModel": "型號",
+    "colLastSeen": "最後上線",
+    "colLastSync": "最後同步",
+    "colLastError": "最後錯誤",
+    "colActions": "操作",
+    "colPrivilege": "權限",
+    "colUpdated": "更新時間",
+    "online": "線上",
+    "offline": "離線",
+    "unknown": "未知",
+    "scan": "掃描網段",
+    "scanRange": "網段 (CIDR)",
+    "probe": "探測",
+    "syncNow": "立即同步",
+    "syncAll": "同步全部",
+    "history": "歷史",
+    "trace": "追蹤",
+    "ip": "IP 位址",
+    "port": "連接埠",
+    "working": "處理中…",
+    "done": "完成",
+    "foundDevices": "發現 {n} 台設備",
+    "syncResult": "已同步 {ok}/{total} 台設備，新增 {stored} 筆記錄",
+    "liveStart": "開始追蹤",
+    "liveStop": "停止",
+    "liveIdle": "未追蹤",
+    "liveConnecting": "連線中…",
+    "liveActive": "即時中",
+    "liveReconnecting": "重新連線中…",
+    "liveStopped": "已停止",
+    "liveFeed": "即時打卡",
+    "liveHint": "選擇已知設備或輸入 IP，然後開始追蹤。打卡將即時顯示並自動儲存。",
+    "manualIp": "手動輸入 IP",
+    "fromDate": "開始日期",
+    "toDate": "結束日期",
+    "allDevices": "全部設備",
+    "apply": "套用",
+    "exportCsv": "匯出 CSV",
+    "exportExcel": "匯出 Excel",
+    "records": "記錄",
+    "monthly": "月度彙總",
+    "month": "月份",
+    "colPunchCount": "打卡次數",
+    "colDaysPresent": "出勤天數",
+    "colFirstPunch": "本月首次",
+    "colLastPunch": "本月末次",
+    "users": "使用者",
+    "createUser": "建立使用者",
+    "role": "角色",
+    "createdAt": "建立時間",
+    "delete": "刪除",
+    "confirmDelete": "確定刪除此項目？",
+    "apiKeys": "API 金鑰",
+    "createKey": "建立 API 金鑰",
+    "keyName": "金鑰名稱",
+    "keyShownOnce": "請立即複製此金鑰——僅顯示一次：",
+    "revoke": "撤銷",
+    "revoked": "已撤銷",
+    "lastUsed": "最後使用",
+    "auditLog": "稽核日誌",
+    "colActor": "操作者",
+    "colAction": "動作",
+    "colDetail": "詳情",
+    "viewerReadOnly": "檢視者角色：唯讀。",
+    "overviewHint": "來自已儲存資料的即時計數。掃描或同步設備以填入資料。"
+  }
+};
+// </i18n>
+const LANGS = ["vi", "en", "zh-CN", "zh-TW"];
+let lang = localStorage.getItem("zk-lang");
+if (!LANGS.includes(lang)) {
+  const nav = (navigator.language || "en").toLowerCase();
+  lang = nav.startsWith("vi") ? "vi"
+    : (nav.startsWith("zh-tw") || nav.startsWith("zh-hk") || nav.startsWith("zh-hant")) ? "zh-TW"
+    : nav.startsWith("zh") ? "zh-CN" : "en";
+}
+let token = sessionStorage.getItem("zk-session-token") || "";
+let me = null;               // {actor, role, user}
+let route = (location.hash || "#/overview").replace("#/", "") || "overview";
+let liveAbort = null;
+const page = { attendance: 0, employees: 0, audit: 0 };
+const PAGE_SIZE = 50;
+let attMode = "records";
+
+function t(key, vars) {
+  let text = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  if (vars) for (const [k, v] of Object.entries(vars)) text = text.replaceAll("{" + k + "}", v);
+  return text;
+}
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function isAdmin() { return me && me.role === "admin"; }
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (token) headers["Authorization"] = "Bearer " + token;
+  if (options.body) headers["Content-Type"] = "application/json";
+  const resp = await fetch(path, { ...options, headers });
+  const text = await resp.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* non-JSON */ }
+  if (!resp.ok) {
+    const err = new Error((data && data.error) || ("HTTP " + resp.status));
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+async function download(path, filename) {
+  const headers = {};
+  if (token) headers["Authorization"] = "Bearer " + token;
+  const resp = await fetch(path, { headers });
+  if (!resp.ok) {
+    let msg = "HTTP " + resp.status;
+    try { msg = (await resp.json()).error || msg; } catch { /* keep */ }
+    throw new Error(msg);
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+}
+
+const app = document.getElementById("app");
+
+function langButtons() {
+  const names = { "vi": "Tiếng Việt", "en": "English", "zh-CN": "简体中文", "zh-TW": "繁體中文" };
+  return `<div class="langs">` + LANGS.map(l =>
+    `<button type="button" data-lang="${l}" class="${l === lang ? "active" : ""}">${names[l]}</button>`
+  ).join("") + `</div>`;
+}
+function bindLangButtons(root) {
+  root.querySelectorAll("[data-lang]").forEach(btn => btn.onclick = () => {
+    lang = btn.dataset.lang;
+    localStorage.setItem("zk-lang", lang);
+    document.documentElement.lang = lang;
+    render();
+  });
+}
+
+// ---------- login / setup ----------
+function renderLogin(mode, errorText) {
+  stopLive();
+  app.innerHTML = `
+  <div class="login-wrap"><div class="login-card">
+    <h1>${esc(t("appName"))}</h1>
+    <div class="hint">${esc(t(mode === "setup" ? "setupHint" : "loginHint"))}</div>
+    ${errorText ? `<div class="error-box">${esc(errorText)}</div>` : ""}
+    <form id="login-form">
+      <div class="field"><label>${esc(t("username"))}</label>
+        <input id="login-username" autocomplete="username" required></div>
+      <div class="field"><label>${esc(t("password"))}</label>
+        <input id="login-password" type="password"
+          autocomplete="${mode === "setup" ? "new-password" : "current-password"}" required></div>
+      <button class="primary" type="submit" id="login-submit">
+        ${esc(t(mode === "setup" ? "setup" : "login"))}</button>
+    </form>
+    <div class="switch"><a href="#" id="login-switch">
+      ${esc(t(mode === "setup" ? "haveAccount" : "firstRun"))}</a></div>
+    ${langButtons()}
+  </div></div>`;
+  bindLangButtons(app);
+  document.getElementById("login-switch").onclick = (e) => {
+    e.preventDefault();
+    renderLogin(mode === "setup" ? "login" : "setup");
+  };
+  document.getElementById("login-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("login-submit");
+    btn.disabled = true;
+    try {
+      const data = await api(mode === "setup" ? "/api/v1/auth/setup" : "/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+          username: document.getElementById("login-username").value.trim(),
+          password: document.getElementById("login-password").value,
+        }),
+      });
+      token = data.token;
+      sessionStorage.setItem("zk-session-token", token);
+      await loadMe();
+      render();
+    } catch (err) {
+      renderLogin(mode, err.message);
+    }
+  };
+}
+
+async function loadMe() {
+  me = await api("/api/v1/auth/me");
+}
+
+// ---------- shell ----------
+const NAV = [
+  ["overview", "navOverview"], ["devices", "navDevices"], ["live", "navLive"],
+  ["attendance", "navAttendance"], ["employees", "navEmployees"], ["admin", "navAdmin"],
+];
+function shell(contentHtml) {
+  const nav = NAV.filter(([r]) => r !== "admin" || isAdmin())
+    .map(([r, key]) => `<a href="#/${r}" class="${route === r ? "active" : ""}">${esc(t(key))}</a>`)
+    .join("") + `<a href="/docs">${esc(t("navDocs"))}</a>`;
+  app.innerHTML = `
+  <div class="layout">
+    <aside>
+      <h1>${esc(t("appName"))}</h1>
+      <div class="tagline">${esc(t("tagline"))}</div>
+      <nav>${nav}</nav>
+      <div class="side-block">
+        <div class="label">${esc(t("loggedInAs"))}</div>
+        <div>${esc(me.actor)} <span class="badge unknown">${esc(t(me.role === "admin" ? "roleAdmin" : "roleViewer"))}</span></div>
+        ${isAdmin() ? "" : `<div class="hint">${esc(t("viewerReadOnly"))}</div>`}
+        <div style="margin-top:10px"><button id="logout-btn" type="button">${esc(t("logout"))}</button></div>
+      </div>
+      <div class="side-block">${langButtons()}</div>
+    </aside>
+    <main id="main">${contentHtml}</main>
+  </div>`;
+  bindLangButtons(app);
+  document.getElementById("logout-btn").onclick = async () => {
+    stopLive();
+    try { await api("/api/v1/auth/logout", { method: "POST" }); } catch { /* already out */ }
+    token = ""; me = null;
+    sessionStorage.removeItem("zk-session-token");
+    renderLogin("login");
+  };
+  return document.getElementById("main");
+}
+function viewError(main, err) {
+  if (err.status === 401) { token = ""; sessionStorage.removeItem("zk-session-token"); renderLogin("login"); return; }
+  main.innerHTML = `<div class="error-box">${esc(t("error"))}: ${esc(err.message)}</div>
+    <button onclick="render()">${esc(t("retry"))}</button>`;
+}
+function syncSummary(r) {
+  const ok = r.results.filter(x => x.ok).length;
+  const stored = r.results.reduce((sum, x) => sum + (x.stored || 0), 0);
+  const errors = r.results.filter(x => !x.ok).map(x => `${x.ip}: ${x.error || ""}`).join("; ");
+  return t("syncResult", { ok, total: r.results.length, stored }) + (errors ? " — " + errors : "");
+}
+function badge(status) {
+  return `<span class="badge ${esc(status)}">${esc(t(status))}</span>`;
+}
+function punchRows(records) {
+  if (!records.length) return `<div class="hint">${esc(t("noData"))}</div>`;
+  return `<div class="tablewrap"><table><thead><tr>
+    <th>${esc(t("colTime"))}</th><th>${esc(t("colEmployee"))}</th><th>${esc(t("colUserId"))}</th>
+    <th>${esc(t("colDevice"))}</th><th>${esc(t("colStatus"))}</th><th>${esc(t("colPunch"))}</th>
+    <th>${esc(t("colSource"))}</th></tr></thead><tbody>` +
+    records.map(r => `<tr><td>${esc(r.timestamp)}</td><td>${esc(r.user_name || "")}</td>
+      <td>${esc(r.user_id_on_device)}</td><td>${esc(r.device_ip)}:${esc(r.device_port)}</td>
+      <td>${esc(r.status)}</td><td>${esc(r.punch)}</td><td>${esc(r.source)}</td></tr>`).join("") +
+    `</tbody></table></div>`;
+}
+function pagerHtml(total, offset) {
+  const from = total === 0 ? 0 : offset + 1;
+  const to = Math.min(offset + PAGE_SIZE, total);
+  return `<div class="pager">
+    <button data-page="prev" ${offset === 0 ? "disabled" : ""}>${esc(t("prev"))}</button>
+    <span class="hint">${esc(t("pageInfo", { from, to, total }))}</span>
+    <button data-page="next" ${to >= total ? "disabled" : ""}>${esc(t("next"))}</button></div>`;
+}
+function bindPager(main, key) {
+  main.querySelectorAll("[data-page]").forEach(btn => btn.onclick = () => {
+    page[key] = Math.max(0, page[key] + (btn.dataset.page === "next" ? PAGE_SIZE : -PAGE_SIZE));
+    render();
+  });
+}
+
+// ---------- overview ----------
+async function viewOverview(main) {
+  main.innerHTML = `<h2>${esc(t("navOverview"))}</h2><div class="hint">${esc(t("loading"))}</div>`;
+  const data = await api("/api/v1/stats/overview");
+  main.innerHTML = `
+    <h2>${esc(t("navOverview"))}</h2>
+    <div class="hint">${esc(t("overviewHint"))}</div>
+    <div class="cards">
+      <div class="card"><div class="num">${data.devices_online}/${data.devices_total}</div>
+        <div class="cap">${esc(t("devicesOnline"))}</div></div>
+      <div class="card"><div class="num">${data.employees_total}</div>
+        <div class="cap">${esc(t("employeesTotal"))}</div></div>
+      <div class="card"><div class="num">${data.punches_today}</div>
+        <div class="cap">${esc(t("punchesToday"))}</div></div>
+      <div class="card"><div class="num">${data.punches_this_month}</div>
+        <div class="cap">${esc(t("punchesMonth"))}</div></div>
+    </div>
+    <h3>${esc(t("recentPunches"))}</h3>
+    <div class="panel">${punchRows(data.recent_punches)}</div>
+    <h3>${esc(t("deviceStatus"))}</h3>
+    <div class="panel">${data.devices.length ? `<ul class="feed">` + data.devices.map(d =>
+      `<li><span><span class="dot ${d.status === "online" ? "ok" : d.status === "offline" ? "err" : ""}"></span>
+       ${esc(d.name || d.ip)} <span class="hint">${esc(d.ip)}:${esc(d.port)}</span></span>
+       ${badge(d.status)}<span class="when">${esc(d.last_seen || "")}</span></li>`).join("") + `</ul>`
+      : `<div class="hint">${esc(t("noData"))}</div>`}</div>`;
+}
+
+// ---------- devices ----------
+async function viewDevices(main) {
+  main.innerHTML = `<h2>${esc(t("navDevices"))}</h2><div class="hint">${esc(t("loading"))}</div>`;
+  const data = await api("/api/v1/stored/devices");
+  const adminTools = isAdmin() ? `
+    <div class="panel">
+      <div class="toolbar" style="margin:0">
+        <div class="field"><label>${esc(t("scanRange"))}</label>
+          <input id="scan-range" value="172.16.1.0/24" size="18"></div>
+        <div class="field"><label>${esc(t("port"))}</label>
+          <input id="scan-port" type="number" value="4370" style="width:90px"></div>
+        <button class="primary" id="scan-btn">${esc(t("scan"))}</button>
+        <div class="field"><label>${esc(t("ip"))}</label>
+          <input id="probe-ip" placeholder="192.168.1.201" size="16"></div>
+        <button id="probe-btn">${esc(t("probe"))}</button>
+        <button id="sync-all-btn">${esc(t("syncAll"))}</button>
+      </div>
+      <div id="device-msg"></div>
+    </div>` : "";
+  main.innerHTML = `
+    <h2>${esc(t("navDevices"))}</h2>
+    ${adminTools}
+    <div class="panel"><div class="tablewrap"><table><thead><tr>
+      <th>${esc(t("colDevice"))}</th><th>${esc(t("colName"))}</th><th>${esc(t("colModel"))}</th>
+      <th>${esc(t("colStatus"))}</th><th>${esc(t("colLastSeen"))}</th>
+      <th>${esc(t("colLastSync"))}</th><th>${esc(t("colLastError"))}</th>
+      <th>${esc(t("colActions"))}</th></tr></thead><tbody>
+      ${data.devices.map((d, i) => `<tr>
+        <td>${esc(d.ip)}:${esc(d.port)}</td><td>${esc(d.name || "")}</td><td>${esc(d.model || "")}</td>
+        <td>${badge(d.status)}</td><td>${esc(d.last_seen || "")}</td>
+        <td>${esc(d.last_sync_at || "")}</td><td>${esc(d.last_error || "")}</td>
+        <td>
+          <button class="small" data-trace="${i}">${esc(t("trace"))}</button>
+          ${isAdmin() ? `<button class="small" data-sync="${i}">${esc(t("syncNow"))}</button>` : ""}
+          <button class="small" data-history="${i}">${esc(t("history"))}</button>
+        </td></tr>
+        <tr id="history-${i}" style="display:none"><td colspan="8"></td></tr>`).join("")}
+      </tbody></table></div>
+      ${data.devices.length ? "" : `<div class="hint">${esc(t("noData"))}</div>`}
+    </div>`;
+  const msg = (html, ok) => {
+    const el = document.getElementById("device-msg");
+    if (el) el.innerHTML = `<div class="${ok ? "ok-box" : "error-box"}">${html}</div>`;
+  };
+  const busy = async (btn, work) => {
+    btn.disabled = true; const old = btn.textContent; btn.textContent = t("working");
+    try { await work(); } catch (err) { msg(esc(err.message), false); }
+    btn.disabled = false; btn.textContent = old;
+  };
+  if (isAdmin()) {
+    document.getElementById("scan-btn").onclick = (e) => busy(e.target, async () => {
+      const range = document.getElementById("scan-range").value.trim();
+      const port = document.getElementById("scan-port").value.trim();
+      const r = await api(`/api/v1/devices?range=${encodeURIComponent(range)}&port=${encodeURIComponent(port)}`);
+      msg(esc(t("foundDevices", { n: r.found })), true);
+      setTimeout(render, 600);
+    });
+    document.getElementById("probe-btn").onclick = (e) => busy(e.target, async () => {
+      const ip = document.getElementById("probe-ip").value.trim();
+      const r = await api("/api/v1/devices/probe", { method: "POST", body: JSON.stringify({ ip }) });
+      msg(esc(`${r.device.name || r.device.ip} — ${r.users.length} ${t("employeesTotal")}`), true);
+      setTimeout(render, 600);
+    });
+    document.getElementById("sync-all-btn").onclick = (e) => busy(e.target, async () => {
+      const r = await api("/api/v1/devices/sync", { method: "POST", body: "{}" });
+      msg(esc(syncSummary(r)), r.results.every(x => x.ok));
+      setTimeout(render, 600);
+    });
+  }
+  main.querySelectorAll("[data-trace]").forEach(btn => btn.onclick = () => {
+    const d = data.devices[Number(btn.dataset.trace)];
+    sessionStorage.setItem("zk-live-device", JSON.stringify({ ip: d.ip, port: d.port }));
+    location.hash = "#/live";
+  });
+  main.querySelectorAll("[data-sync]").forEach(btn => btn.onclick = () => busy(btn, async () => {
+    const d = data.devices[Number(btn.dataset.sync)];
+    const r = await api("/api/v1/devices/sync", {
+      method: "POST", body: JSON.stringify({ ip: d.ip, port: d.port }),
+    });
+    msg(esc(syncSummary(r)), r.results.every(x => x.ok));
+    setTimeout(render, 600);
+  }));
+  main.querySelectorAll("[data-history]").forEach(btn => btn.onclick = async () => {
+    const i = Number(btn.dataset.history);
+    const row = document.getElementById("history-" + i);
+    if (row.style.display !== "none") { row.style.display = "none"; return; }
+    const d = data.devices[i];
+    row.style.display = "";
+    row.firstElementChild.innerHTML = esc(t("loading"));
+    try {
+      const r = await api(`/api/v1/stored/devices/${encodeURIComponent(d.ip)}/status-history?port=${d.port}&limit=20`);
+      row.firstElementChild.innerHTML = r.events.length
+        ? r.events.map(ev => `${esc(ev.ts)} ${badge(ev.status)} ${esc(ev.detail)}`).join("<br>")
+        : esc(t("noData"));
+    } catch (err) { row.firstElementChild.textContent = err.message; }
+  });
+}
+
+// ---------- live ----------
+function stopLive() {
+  if (liveAbort) { liveAbort.abort(); liveAbort = null; }
+}
+async function viewLive(main) {
+  const devices = (await api("/api/v1/stored/devices")).devices;
+  let saved = {};
+  try { saved = JSON.parse(sessionStorage.getItem("zk-live-device") || "{}"); } catch { /* ignore */ }
+  main.innerHTML = `
+    <h2>${esc(t("navLive"))}</h2>
+    <div class="hint">${esc(t("liveHint"))}</div>
+    <div class="panel">
+      <div class="toolbar" style="margin:0">
+        <div class="field"><label>${esc(t("colDevice"))}</label>
+          <select id="live-device">
+            ${devices.map(d => `<option value="${esc(d.ip)}:${esc(d.port)}"
+              ${saved.ip === d.ip ? "selected" : ""}>${esc(d.name || d.ip)} (${esc(d.ip)}:${esc(d.port)})</option>`).join("")}
+            <option value="manual">${esc(t("manualIp"))}</option>
+          </select></div>
+        <div class="field"><label>${esc(t("ip"))}</label>
+          <input id="live-ip" value="${esc(saved.ip || "")}" placeholder="192.168.1.201" size="16"></div>
+        <div class="field"><label>${esc(t("port"))}</label>
+          <input id="live-port" type="number" value="${esc(saved.port || 4370)}" style="width:90px"></div>
+        <button class="primary" id="live-start">${esc(t("liveStart"))}</button>
+        <button id="live-stop" disabled>${esc(t("liveStop"))}</button>
+        <span class="hint" id="live-state"><span class="dot"></span>${esc(t("liveIdle"))}</span>
+      </div>
+    </div>
+    <h3>${esc(t("liveFeed"))}</h3>
+    <div class="panel"><ul class="feed" id="live-feed"></ul>
+      <div class="hint" id="live-empty">${esc(t("noData"))}</div></div>`;
+  const select = document.getElementById("live-device");
+  const syncInputs = () => {
+    if (select.value !== "manual") {
+      const [ip, port] = select.value.split(":");
+      document.getElementById("live-ip").value = ip;
+      document.getElementById("live-port").value = port;
+    }
+  };
+  select.onchange = syncInputs; syncInputs();
+  const stateEl = document.getElementById("live-state");
+  const setState = (key, cls) => {
+    stateEl.innerHTML = `<span class="dot ${cls}"></span>${esc(t(key))}`;
+  };
+  document.getElementById("live-stop").onclick = () => { stopLive(); setState("liveStopped", ""); };
+  document.getElementById("live-start").onclick = async () => {
+    stopLive();
+    const ip = document.getElementById("live-ip").value.trim();
+    const port = document.getElementById("live-port").value.trim() || "4370";
+    const startBtn = document.getElementById("live-start");
+    const stopBtn = document.getElementById("live-stop");
+    startBtn.disabled = true; stopBtn.disabled = false;
+    setState("liveConnecting", "warn");
+    liveAbort = new AbortController();
+    try {
+      const headers = {};
+      if (token) headers["Authorization"] = "Bearer " + token;
+      const resp = await fetch(`/api/v1/live?ip=${encodeURIComponent(ip)}&port=${encodeURIComponent(port)}`,
+        { headers, signal: liveAbort.signal });
+      if (!resp.ok) {
+        let msg = "HTTP " + resp.status;
+        try { msg = (await resp.json()).error || msg; } catch { /* keep */ }
+        throw new Error(msg);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) >= 0) {
+          const block = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
+          handleLiveBlock(block, setState);
+        }
+      }
+      setState("liveStopped", "");
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        stateEl.innerHTML = `<span class="dot err"></span>${esc(err.message)}`;
+      }
+    } finally {
+      startBtn.disabled = false; stopBtn.disabled = true; liveAbort = null;
+    }
+  };
+}
+function handleLiveBlock(block, setState) {
+  let event = "message", data = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data += line.slice(5).trim();
+  }
+  if (!data) return; // heartbeat comment
+  let payload;
+  try { payload = JSON.parse(data); } catch { return; }
+  if (event === "state") {
+    const map = { connecting: ["liveConnecting", "warn"], active: ["liveActive", "ok"],
+      reconnecting: ["liveReconnecting", "warn"], stopped: ["liveStopped", ""] };
+    const [key, cls] = map[payload.state] || ["liveConnecting", "warn"];
+    setState(key, cls);
+  } else if (event === "punch") {
+    const r = payload.record || {};
+    const feed = document.getElementById("live-feed");
+    const empty = document.getElementById("live-empty");
+    if (empty) empty.remove();
+    if (feed) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span class="when">${esc(r.timestamp || "")}</span>
+        <strong>${esc(r.user_name || r.user_id || "")}</strong>
+        <span class="hint">${esc(t("colUserId"))} ${esc(r.user_id || "")} ·
+        ${esc(payload.device?.ip || "")} · ${esc(t("colPunch"))} ${esc(r.punch ?? "")}</span>`;
+      feed.prepend(li);
+    }
+  } else if (event === "error") {
+    setState("liveReconnecting", "err");
+  }
+}
+
+// ---------- attendance ----------
+function attFilters(main) {
+  const q = new URLSearchParams();
+  const from = main.querySelector("#att-from")?.value;
+  const to = main.querySelector("#att-to")?.value;
+  const ip = main.querySelector("#att-device")?.value;
+  const search = main.querySelector("#att-search")?.value.trim();
+  if (from) q.set("from", from);
+  if (to) q.set("to", to);
+  if (ip) q.set("ip", ip);
+  if (search) q.set("search", search);
+  return q;
+}
+async function viewAttendance(main) {
+  const devices = (await api("/api/v1/stored/devices")).devices;
+  const today = new Date().toISOString().slice(0, 10);
+  const month = today.slice(0, 7);
+  main.innerHTML = `
+    <h2>${esc(t("navAttendance"))}</h2>
+    <div class="tabs">
+      <button data-mode="records" class="${attMode === "records" ? "active" : ""}">${esc(t("records"))}</button>
+      <button data-mode="monthly" class="${attMode === "monthly" ? "active" : ""}">${esc(t("monthly"))}</button>
+    </div>
+    <div class="panel"><div class="toolbar" style="margin:0">
+      <div class="field" id="att-from-wrap"><label>${esc(t("fromDate"))}</label>
+        <input id="att-from" type="date"></div>
+      <div class="field" id="att-to-wrap"><label>${esc(t("toDate"))}</label>
+        <input id="att-to" type="date" value="${today}"></div>
+      <div class="field" id="att-month-wrap" style="display:none"><label>${esc(t("month"))}</label>
+        <input id="att-month" type="month" value="${month}"></div>
+      <div class="field"><label>${esc(t("colDevice"))}</label>
+        <select id="att-device"><option value="">${esc(t("allDevices"))}</option>
+        ${devices.map(d => `<option value="${esc(d.ip)}">${esc(d.name || d.ip)} (${esc(d.ip)})</option>`).join("")}
+        </select></div>
+      <div class="field"><label>${esc(t("search"))}</label>
+        <input id="att-search" placeholder="${esc(t("searchNameId"))}" size="22"></div>
+      <button class="primary" id="att-apply">${esc(t("apply"))}</button>
+      <button id="att-csv">${esc(t("exportCsv"))}</button>
+      <button id="att-xlsx">${esc(t("exportExcel"))}</button>
+    </div><div id="att-msg"></div></div>
+    <div class="panel" id="att-result"><div class="hint">${esc(t("loading"))}</div></div>`;
+  const result = document.getElementById("att-result");
+  const load = async () => {
+    result.innerHTML = `<div class="hint">${esc(t("loading"))}</div>`;
+    try {
+      if (attMode === "monthly") {
+        const m = document.getElementById("att-month").value || month;
+        const data = await api(`/api/v1/reports/monthly?month=${encodeURIComponent(m)}`);
+        result.innerHTML = data.rows.length ? `<div class="tablewrap"><table><thead><tr>
+          <th>${esc(t("colEmployee"))}</th><th>${esc(t("colUserId"))}</th><th>${esc(t("colDevice"))}</th>
+          <th>${esc(t("colPunchCount"))}</th><th>${esc(t("colDaysPresent"))}</th>
+          <th>${esc(t("colFirstPunch"))}</th><th>${esc(t("colLastPunch"))}</th></tr></thead><tbody>
+          ${data.rows.map(r => `<tr><td>${esc(r.user_name || "")}</td><td>${esc(r.user_id_on_device)}</td>
+            <td>${esc(r.device_ip)}:${esc(r.device_port)}</td><td>${r.punch_count}</td>
+            <td>${r.days_present}</td><td>${esc(r.first_punch)}</td><td>${esc(r.last_punch)}</td></tr>`).join("")}
+          </tbody></table></div>` : `<div class="hint">${esc(t("noData"))}</div>`;
+      } else {
+        const q = attFilters(main);
+        q.set("limit", PAGE_SIZE); q.set("offset", page.attendance);
+        const data = await api(`/api/v1/stored/attendance?${q}`);
+        result.innerHTML = punchRows(data.records) + pagerHtml(data.total, page.attendance);
+        bindPager(main, "attendance");
+      }
+    } catch (err) { viewError(result, err); }
+  };
+  const setMode = (mode) => {
+    attMode = mode; page.attendance = 0;
+    main.querySelectorAll("[data-mode]").forEach(b =>
+      b.classList.toggle("active", b.dataset.mode === mode));
+    document.getElementById("att-from-wrap").style.display = mode === "monthly" ? "none" : "";
+    document.getElementById("att-to-wrap").style.display = mode === "monthly" ? "none" : "";
+    document.getElementById("att-month-wrap").style.display = mode === "monthly" ? "" : "none";
+    load();
+  };
+  main.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+  document.getElementById("att-apply").onclick = () => { page.attendance = 0; load(); };
+  document.getElementById("att-search").onkeydown = (e) => {
+    if (e.key === "Enter") { page.attendance = 0; load(); }
+  };
+  const doExport = async (format) => {
+    const msgEl = document.getElementById("att-msg");
+    try {
+      await download(`/api/v1/export/attendance.${format}?${attFilters(main)}`,
+        `attendance.${format}`);
+    } catch (err) {
+      msgEl.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+    }
+  };
+  document.getElementById("att-csv").onclick = () => doExport("csv");
+  document.getElementById("att-xlsx").onclick = () => doExport("xlsx");
+  if (attMode === "monthly") setMode("monthly"); else load();
+}
+
+// ---------- employees ----------
+async function viewEmployees(main) {
+  main.innerHTML = `
+    <h2>${esc(t("navEmployees"))}</h2>
+    <div class="toolbar">
+      <div class="field"><label>${esc(t("search"))}</label>
+        <input id="emp-search" placeholder="${esc(t("searchNameId"))}" size="26"></div>
+      <button class="primary" id="emp-apply">${esc(t("search"))}</button>
+    </div>
+    <div class="panel" id="emp-result"><div class="hint">${esc(t("loading"))}</div></div>`;
+  const result = document.getElementById("emp-result");
+  const load = async () => {
+    const search = document.getElementById("emp-search").value.trim();
+    const q = new URLSearchParams({ limit: PAGE_SIZE, offset: page.employees });
+    if (search) q.set("search", search);
+    try {
+      const data = await api(`/api/v1/stored/employees?${q}`);
+      result.innerHTML = (data.employees.length ? `<div class="tablewrap"><table><thead><tr>
+        <th>${esc(t("colName"))}</th><th>${esc(t("colUserId"))}</th><th>${esc(t("colDevice"))}</th>
+        <th>${esc(t("colPrivilege"))}</th><th>${esc(t("colUpdated"))}</th></tr></thead><tbody>
+        ${data.employees.map(e => `<tr><td>${esc(e.name)}</td><td>${esc(e.user_id_on_device)}</td>
+          <td>${esc(e.device_ip)}:${esc(e.device_port)}</td><td>${esc(e.privilege)}</td>
+          <td>${esc(e.updated_at)}</td></tr>`).join("")}
+        </tbody></table></div>` : `<div class="hint">${esc(t("noData"))}</div>`)
+        + pagerHtml(data.total, page.employees);
+      bindPager(main, "employees");
+    } catch (err) { viewError(result, err); }
+  };
+  document.getElementById("emp-apply").onclick = () => { page.employees = 0; load(); };
+  document.getElementById("emp-search").onkeydown = (e) => {
+    if (e.key === "Enter") { page.employees = 0; load(); }
+  };
+  load();
+}
+
+// ---------- admin ----------
+async function viewAdmin(main) {
+  main.innerHTML = `<h2>${esc(t("navAdmin"))}</h2><div class="hint">${esc(t("loading"))}</div>`;
+  const [users, keys] = await Promise.all([api("/api/v1/users"), api("/api/v1/api-keys")]);
+  main.innerHTML = `
+    <h2>${esc(t("navAdmin"))}</h2>
+    <div id="admin-msg"></div>
+    <h3>${esc(t("users"))}</h3>
+    <div class="panel">
+      <div class="tablewrap"><table><thead><tr><th>${esc(t("username"))}</th>
+        <th>${esc(t("role"))}</th><th>${esc(t("createdAt"))}</th><th>${esc(t("colActions"))}</th>
+        </tr></thead><tbody>
+        ${users.users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td>
+          <td>${esc(u.created_at)}</td>
+          <td><button class="small danger" data-del-user="${u.id}">${esc(t("delete"))}</button></td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="toolbar">
+        <div class="field"><label>${esc(t("username"))}</label><input id="new-username"></div>
+        <div class="field"><label>${esc(t("password"))}</label>
+          <input id="new-password" type="password"></div>
+        <div class="field"><label>${esc(t("role"))}</label>
+          <select id="new-role"><option value="viewer">viewer</option>
+          <option value="admin">admin</option></select></div>
+        <button class="primary" id="create-user">${esc(t("createUser"))}</button>
+      </div>
+    </div>
+    <h3>${esc(t("apiKeys"))}</h3>
+    <div class="panel">
+      <div class="tablewrap"><table><thead><tr><th>${esc(t("keyName"))}</th>
+        <th>${esc(t("role"))}</th><th>${esc(t("createdAt"))}</th><th>${esc(t("lastUsed"))}</th>
+        <th>${esc(t("colStatus"))}</th><th>${esc(t("colActions"))}</th></tr></thead><tbody>
+        ${keys.api_keys.map(k => `<tr><td>${esc(k.name)}</td><td>${esc(k.role)}</td>
+          <td>${esc(k.created_at)}</td><td>${esc(k.last_used_at || "")}</td>
+          <td>${k.revoked ? esc(t("revoked")) : badge("online")}</td>
+          <td>${k.revoked ? "" : `<button class="small danger" data-revoke="${k.id}">${esc(t("revoke"))}</button>`}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="toolbar">
+        <div class="field"><label>${esc(t("keyName"))}</label><input id="new-key-name"></div>
+        <div class="field"><label>${esc(t("role"))}</label>
+          <select id="new-key-role"><option value="viewer">viewer</option>
+          <option value="admin">admin</option></select></div>
+        <button class="primary" id="create-key">${esc(t("createKey"))}</button>
+      </div>
+      <div id="key-once"></div>
+    </div>
+    <h3>${esc(t("auditLog"))}</h3>
+    <div class="panel" id="audit-result"><div class="hint">${esc(t("loading"))}</div></div>`;
+  const msg = (text, ok) => {
+    document.getElementById("admin-msg").innerHTML =
+      `<div class="${ok ? "ok-box" : "error-box"}">${esc(text)}</div>`;
+  };
+  document.getElementById("create-user").onclick = async () => {
+    try {
+      await api("/api/v1/users", { method: "POST", body: JSON.stringify({
+        username: document.getElementById("new-username").value.trim(),
+        password: document.getElementById("new-password").value,
+        role: document.getElementById("new-role").value,
+      })});
+      render();
+    } catch (err) { msg(err.message, false); }
+  };
+  main.querySelectorAll("[data-del-user]").forEach(btn => btn.onclick = async () => {
+    if (!confirm(t("confirmDelete"))) return;
+    try { await api(`/api/v1/users/${btn.dataset.delUser}`, { method: "DELETE" }); render(); }
+    catch (err) { msg(err.message, false); }
+  });
+  document.getElementById("create-key").onclick = async () => {
+    try {
+      const created = await api("/api/v1/api-keys", { method: "POST", body: JSON.stringify({
+        name: document.getElementById("new-key-name").value.trim(),
+        role: document.getElementById("new-key-role").value,
+      })});
+      document.getElementById("key-once").innerHTML =
+        `<div class="ok-box">${esc(t("keyShownOnce"))}<br><code>${esc(created.key)}</code></div>`;
+      setTimeout(render, 4000);
+    } catch (err) { msg(err.message, false); }
+  };
+  main.querySelectorAll("[data-revoke]").forEach(btn => btn.onclick = async () => {
+    if (!confirm(t("confirmDelete"))) return;
+    try { await api(`/api/v1/api-keys/${btn.dataset.revoke}`, { method: "DELETE" }); render(); }
+    catch (err) { msg(err.message, false); }
+  });
+  const auditEl = document.getElementById("audit-result");
+  try {
+    const data = await api(`/api/v1/audit-log?limit=${PAGE_SIZE}&offset=${page.audit}`);
+    auditEl.innerHTML = `<div class="tablewrap"><table><thead><tr>
+      <th>${esc(t("colTime"))}</th><th>${esc(t("colActor"))}</th>
+      <th>${esc(t("colAction"))}</th><th>${esc(t("colDetail"))}</th></tr></thead><tbody>
+      ${data.entries.map(e => `<tr><td>${esc(e.ts)}</td><td>${esc(e.actor)}</td>
+        <td>${esc(e.action)}</td><td>${esc(e.detail)}</td></tr>`).join("")}
+      </tbody></table></div>` + pagerHtml(data.total, page.audit);
+    bindPager(main, "audit");
+  } catch (err) { viewError(auditEl, err); }
+}
+
+// ---------- boot / router ----------
+const VIEWS = {
+  overview: viewOverview, devices: viewDevices, live: viewLive,
+  attendance: viewAttendance, employees: viewEmployees, admin: viewAdmin,
+};
+async function render() {
+  document.documentElement.lang = lang;
+  if (!me) {
+    try { await loadMe(); }
+    catch { renderLogin("login"); return; }
+  }
+  if (!NAV.some(([r]) => r === route) || (route === "admin" && !isAdmin())) route = "overview";
+  if (route !== "live") stopLive();
+  const main = shell(`<div class="hint">${esc(t("loading"))}</div>`);
+  try { await VIEWS[route](main); }
+  catch (err) { viewError(main, err); }
+}
+window.addEventListener("hashchange", () => {
+  route = (location.hash || "#/overview").replace("#/", "") || "overview";
+  render();
+});
+render();
+</script>
+</body>
+</html>

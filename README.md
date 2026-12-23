@@ -25,7 +25,8 @@ dependencies:
   .\zk-api.exe            # Windows; ./zk-api on Linux
   # listens on http://127.0.0.1:8787 — then create the first admin:
   curl -X POST http://127.0.0.1:8787/api/v1/auth/setup -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
-  # open http://127.0.0.1:8787/docs and log in
+  # open http://127.0.0.1:8787/ — the dashboard (log in there;
+  # first run offers first-admin setup). API guide/test page: /docs
   ```
 
 - `zk-attendance-tool` — desktop GUI. Just launch it, set the scan
@@ -60,7 +61,7 @@ reporting, [CHANGELOG.md](CHANGELOG.md) for release notes, and
 - **Export** — CSV (UTF-8 BOM, Excel-friendly) and `.log` (plain text).
 - **Cache** — Auto-save/load `state.json` (devices, records, user names, logs, settings); retention limits 800 k records / 5 k log lines; background writer thread avoids UI jank.
 - **UI** — 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark / System theme; scalable font 0.80–1.60; persistent settings.
-- **API Server** — `zk-api`: username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
+- **API Server + Dashboard** — `zk-api`: embedded multilingual web dashboard at `/` (overview, devices, live trace, attendance explorer with monthly summaries, Excel/CSV export, employee directory, admin screens) plus username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
 
 ## Architecture
 
@@ -71,11 +72,11 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  ├─ zk-core/   # domain layer — NO GUI dependency
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
 │  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
-│  ├─ zk-store/  # SQLite persistence (repository API, migrations, 8 tests)
+│  ├─ zk-store/  # SQLite persistence (repository API, migrations, reports, 11 tests)
 │  │   model.rs  · error.rs  · migrations.rs  · store/
-│  ├─ zk-api/    # HTTP API server, axum + auth (lib `zk_api` + bin `zk-api`, 43 tests)
+│  ├─ zk-api/    # HTTP API server + dashboard, axum + auth (lib `zk_api` + bin `zk-api`, 59 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
-│  │   http/  · application/  · ports/  · infrastructure/  · assets/ (docs + OpenAPI)
+│  │   http/  · application/  · ports/  · infrastructure/  · assets/ (dashboard + docs + OpenAPI)
 │  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
        main.rs · fonts.rs · theme.rs · state.rs
        i18n/{mod,vi,en,zh_cn,zh_tw}.rs          (5 unit tests)
@@ -98,7 +99,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 git clone <your-repo>
 cd zk-attendance-tool
 cargo run --release -p zk-app   # launch the desktop app
-cargo test --workspace          # 64 tests (5 i18n + 8 core + 8 store + 43 api)
+cargo test --workspace          # 83 tests (5 i18n + 8 core + 11 store + 59 api)
 ```
 
 Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan devices**.
@@ -112,10 +113,8 @@ system database needed), with login, roles, API keys and an audit log.
 
 ```powershell
 cargo run -p zk-api            # listens on http://127.0.0.1:8787
-# First run: create the first admin (exactly once), then open the
-# built-in docs/test page:
-curl -X POST http://127.0.0.1:8787/api/v1/auth/setup -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
-#   http://127.0.0.1:8787/docs
+# Open http://127.0.0.1:8787/ — first run offers first-admin setup
+# right on the dashboard, then log in. API guide/test page: /docs
 ```
 
 Attendance data is personnel data, so the API binds **localhost only** by
@@ -129,7 +128,7 @@ variables:
 | `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. |
 | `ZK_API_TOKEN` | *(unset)* | Legacy admin API key: requests carrying it in `X-Api-Key` authenticate as admin. Optional once accounts exist. |
 | `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
-| `ZK_API_DOCS` | `on` | Embedded docs/test page at `/docs` + OpenAPI spec at `/openapi.json`. Set to `off` to disable both. |
+| `ZK_API_DOCS` | `on` | Embedded docs/test page at `/docs` + OpenAPI spec at `/openapi.json`. Set to `off` to disable both (the dashboard at `/` always stays on). |
 | `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file (users, sessions, API keys, devices, employees, records, audit log). |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run bootstrap: when both are set and no account exists, this admin is created at startup. |
 
@@ -139,11 +138,12 @@ login session (`POST /api/v1/auth/login`, then `Authorization: Bearer
 (`zk_…`, Bearer or `X-Api-Key`; plaintext shown once at creation), or the
 legacy `ZK_API_TOKEN`. Passwords are Argon2-hashed; only SHA-256 hashes
 of session tokens/API keys are stored. Five consecutive failed logins
-lock the username for 60 seconds. `/docs`, `/openapi.json`, login and
-the one-time setup are public.
+lock the username for 60 seconds. `/` (dashboard shell), `/docs`,
+`/openapi.json`, login and the one-time setup are public; every data
+endpoint still requires credentials.
 
-**Roles.** `viewer` is read-only (`/health`, stored data, live trace,
-sync status). `admin` additionally runs device operations
+**Roles.** `viewer` is read-only (`/health`, stored data, stats,
+reports, export, live trace, sync status). `admin` additionally runs device operations
 (probe/scan/download/sync) and manages users, API keys and the audit
 log. Probe/scan/download/sync/live persist what they learn
 (deduplicated) and are audit-logged.
@@ -155,7 +155,8 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 
 | Endpoint | Role | Description |
 |----------|------|-------------|
-| `GET /docs` | public | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels (self-contained, works offline; `/` redirects here) |
+| `GET /` | public | Embedded dashboard SPA (vi/en/zh-CN/zh-TW): overview, devices, live trace, attendance explorer + monthly summary, Excel/CSV export, employees, admin. Self-contained, works offline |
+| `GET /docs` | public | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels (self-contained, works offline) |
 | `GET /openapi.json` | public | OpenAPI 3.0 description of this API |
 | `POST /api/v1/auth/setup` | public, once | Create the first admin; returns a session token + cookie (409 after setup) |
 | `POST /api/v1/auth/login` | public | Username/password → session token + cookie |
@@ -166,7 +167,11 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 | `GET /api/v1/devices?range=192.168.1.0/24` | admin | Scan a range (CIDR / interval / list, max 4 096 hosts) → devices found; persists them |
 | `GET /api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23` | admin | Download attendance history (persisted, deduplicated), return the date-filtered view |
 | `GET /api/v1/stored/devices` | viewer+ | Known devices with online/offline status, last sync and last error |
-| `GET /api/v1/stored/attendance?from=&to=&ip=&user_id=&limit=&offset=` | viewer+ | Persisted records, filtered and paged (newest first) |
+| `GET /api/v1/stored/attendance?from=&to=&ip=&user_id=&search=&limit=&offset=` | viewer+ | Persisted records, filtered/searched and paged (newest first) |
+| `GET /api/v1/stats/overview` | viewer+ | Dashboard counters, recent punches, device states |
+| `GET /api/v1/stored/employees?search=&limit=&offset=` | viewer+ | Employee directory across devices |
+| `GET /api/v1/reports/monthly?month=YYYY-MM` | viewer+ | Monthly summary per employee (punch count, days present, first/last) |
+| `GET /api/v1/export/attendance.csv` / `.xlsx` | viewer+ | Export stored attendance (explorer filters; max 100 000 rows; audit-logged). CSV carries a UTF-8 BOM; XLSX has formatted header, freeze panes, autofilter |
 | `GET`/`POST /api/v1/users`, `DELETE /api/v1/users/{id}` | admin | Manage login accounts |
 | `GET`/`POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` | admin | Manage API keys (POST returns the plaintext once; DELETE revokes) |
 | `GET /api/v1/live?ip=&port=` | viewer+ | Realtime trace as Server-Sent Events (`state`/`punch`/`error`, heartbeat); one shared capture per device, punches persisted |
@@ -175,7 +180,7 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 | `GET /api/v1/stored/devices/{ip}/status-history?port=&limit=&offset=` | viewer+ | Online/offline transition history |
 | `GET /api/v1/audit-log?limit=&offset=` | admin | Audit log, newest first |
 
-Try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:
+Use the dashboard at `http://127.0.0.1:8787/`, try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:
 
 ```powershell
 curl -X POST http://127.0.0.1:8787/api/v1/auth/login -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
