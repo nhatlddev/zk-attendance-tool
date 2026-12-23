@@ -177,6 +177,14 @@ pub struct StatusResponse {
     pub status: &'static str,
 }
 
+/// `POST /api/v1/admin/restore` response: schema version of the
+/// database now in place (after upgrading an older backup).
+#[derive(Debug, Serialize)]
+pub struct RestoreResponse {
+    pub status: &'static str,
+    pub schema_version: i64,
+}
+
 // ---- stored data ----
 
 /// `GET /api/v1/stored/devices` response.

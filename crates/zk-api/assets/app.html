@@ -202,6 +202,14 @@ const I18N = {
     "colAction": "Action",
     "colDetail": "Detail",
     "viewerReadOnly": "Viewer role: read-only.",
+    "backupRestore": "Backup & restore",
+    "backupDownload": "Download backup",
+    "backupHint": "Download a full copy of the database (accounts, devices, attendance, audit log). Keep it somewhere safe — it contains password hashes.",
+    "restoreDatabase": "Restore database",
+    "restoreHint": "Replace the entire database with a backup file. All current data, accounts and sessions are replaced.",
+    "restoreConfirm": "Restore this backup? The entire current database — including accounts and sessions — will be replaced. This cannot be undone.",
+    "restoreDone": "Database restored. Please log in again.",
+    "restoreSelectFile": "Choose a backup file first.",
     "overviewHint": "Live counters from stored data. Scan or sync devices to populate."
   },
   "vi": {
@@ -314,6 +322,14 @@ const I18N = {
     "colAction": "Hành động",
     "colDetail": "Chi tiết",
     "viewerReadOnly": "Vai trò viewer: chỉ xem.",
+    "backupRestore": "Sao lưu & khôi phục",
+    "backupDownload": "Tải bản sao lưu",
+    "backupHint": "Tải bản sao đầy đủ của cơ sở dữ liệu (tài khoản, thiết bị, chấm công, nhật ký). Hãy cất giữ an toàn — file chứa hash mật khẩu.",
+    "restoreDatabase": "Khôi phục cơ sở dữ liệu",
+    "restoreHint": "Thay toàn bộ cơ sở dữ liệu bằng file sao lưu. Mọi dữ liệu, tài khoản và phiên đăng nhập hiện tại sẽ bị thay thế.",
+    "restoreConfirm": "Khôi phục bản sao lưu này? Toàn bộ cơ sở dữ liệu hiện tại — gồm tài khoản và phiên đăng nhập — sẽ bị thay thế. Không thể hoàn tác.",
+    "restoreDone": "Đã khôi phục cơ sở dữ liệu. Vui lòng đăng nhập lại.",
+    "restoreSelectFile": "Hãy chọn file sao lưu trước.",
     "overviewHint": "Số liệu trực tiếp từ dữ liệu đã lưu. Quét hoặc đồng bộ thiết bị để có dữ liệu."
   },
   "zh-CN": {
@@ -426,6 +442,14 @@ const I18N = {
     "colAction": "动作",
     "colDetail": "详情",
     "viewerReadOnly": "查看者角色：只读。",
+    "backupRestore": "备份与恢复",
+    "backupDownload": "下载备份",
+    "backupHint": "下载数据库的完整副本（账户、设备、考勤、审计日志）。请妥善保管——其中包含密码哈希。",
+    "restoreDatabase": "恢复数据库",
+    "restoreHint": "用备份文件替换整个数据库。当前所有数据、账户和会话都将被替换。",
+    "restoreConfirm": "确定恢复此备份吗？当前整个数据库——包括账户和会话——都将被替换。此操作无法撤销。",
+    "restoreDone": "数据库已恢复，请重新登录。",
+    "restoreSelectFile": "请先选择备份文件。",
     "overviewHint": "来自已存储数据的实时计数。扫描或同步设备以填充数据。"
   },
   "zh-TW": {
@@ -538,6 +562,14 @@ const I18N = {
     "colAction": "動作",
     "colDetail": "詳情",
     "viewerReadOnly": "檢視者角色：唯讀。",
+    "backupRestore": "備份與還原",
+    "backupDownload": "下載備份",
+    "backupHint": "下載資料庫的完整副本（帳戶、設備、考勤、稽核日誌）。請妥善保管——其中包含密碼雜湊。",
+    "restoreDatabase": "還原資料庫",
+    "restoreHint": "用備份檔案取代整個資料庫。目前所有資料、帳戶和工作階段都將被取代。",
+    "restoreConfirm": "確定還原此備份嗎？目前整個資料庫——包括帳戶和工作階段——都將被取代。此操作無法復原。",
+    "restoreDone": "資料庫已還原，請重新登入。",
+    "restoreSelectFile": "請先選擇備份檔案。",
     "overviewHint": "來自已儲存資料的即時計數。掃描或同步設備以填入資料。"
   }
 };
@@ -1161,6 +1193,19 @@ async function viewAdmin(main) {
       </div>
       <div id="key-once"></div>
     </div>
+    <h3>${esc(t("backupRestore"))}</h3>
+    <div class="panel">
+      <div class="hint">${esc(t("backupHint"))}</div>
+      <div class="toolbar">
+        <button class="primary" id="backup-download">${esc(t("backupDownload"))}</button>
+      </div>
+      <div class="hint">${esc(t("restoreHint"))}</div>
+      <div class="toolbar">
+        <div class="field"><input type="file" id="restore-file"
+          accept=".db,application/octet-stream"></div>
+        <button class="danger" id="restore-btn">${esc(t("restoreDatabase"))}</button>
+      </div>
+    </div>
     <h3>${esc(t("auditLog"))}</h3>
     <div class="panel" id="audit-result"><div class="hint">${esc(t("loading"))}</div></div>`;
   const msg = (text, ok) => {
@@ -1198,6 +1243,39 @@ async function viewAdmin(main) {
     try { await api(`/api/v1/api-keys/${btn.dataset.revoke}`, { method: "DELETE" }); render(); }
     catch (err) { msg(err.message, false); }
   });
+  document.getElementById("backup-download").onclick = async () => {
+    const pad = n => String(n).padStart(2, "0");
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+      `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    try {
+      await download("/api/v1/admin/backup", `zk-attendance-backup-${stamp}.db`);
+    } catch (err) { msg(err.message, false); }
+  };
+  document.getElementById("restore-btn").onclick = async () => {
+    const input = document.getElementById("restore-file");
+    const file = input.files && input.files[0];
+    if (!file) { msg(t("restoreSelectFile"), false); return; }
+    if (!confirm(t("restoreConfirm"))) return;
+    const btn = document.getElementById("restore-btn");
+    btn.disabled = true;
+    try {
+      const headers = {};
+      if (token) headers["Authorization"] = "Bearer " + token;
+      const resp = await fetch("/api/v1/admin/restore?confirm=true", {
+        method: "POST", headers, body: file,
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) throw new Error((data && data.error) || ("HTTP " + resp.status));
+      // Accounts/sessions now come from the backup: force re-login.
+      msg(t("restoreDone"), true);
+      setTimeout(() => {
+        token = ""; me = null;
+        sessionStorage.removeItem("zk-session-token");
+        renderLogin("login", t("restoreDone"));
+      }, 1200);
+    } catch (err) { btn.disabled = false; msg(err.message, false); }
+  };
   const auditEl = document.getElementById("audit-result");
   try {
     const data = await api(`/api/v1/audit-log?limit=${PAGE_SIZE}&offset=${page.audit}`);

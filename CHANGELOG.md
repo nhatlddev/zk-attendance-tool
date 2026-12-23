@@ -7,6 +7,21 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Phase 4 packaging and operations: database backup/restore
+  endpoints (`GET /api/v1/admin/backup`,
+  `POST /api/v1/admin/restore?confirm=true`, admin-only) with
+  dashboard controls; Docker image + `docker-compose.yml` (server
+  only, non-root, `/data` volume, healthcheck that treats the
+  post-setup `401` from `/health` as alive); Windows Inno Setup
+  installer script + portable-zip script and Linux systemd unit /
+  `install.sh` / desktop entry under `packaging/` (release workflow
+  now builds installer + portable zip + Linux tarball with the
+  systemd files on version tags); LAN deployment guide
+  (`docs/deployment.md`: bind/auth model, Docker, Windows service,
+  systemd, Caddy/nginx reverse proxy + HTTPS, firewall, scheduled
+  backups, upgrade/rollback, troubleshooting), end-user guide
+  (`docs/user-guide.md`, Vietnamese + English), and a semver
+  releasing checklist (`docs/releasing.md`).
 - Phase 3 friendly web dashboard at `/`: embedded single-binary SPA
   (overview counters, devices with scan/probe/sync, live trace feed,
   attendance explorer with search + monthly summaries, Excel/CSV

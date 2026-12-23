@@ -135,11 +135,24 @@ Crates:
 
 ### Phase 4 — Packaging and operations
 
-- [ ] Docker image + compose example
-- [ ] Windows installer / portable zip; Linux packages
-- [ ] Backup/restore of the SQLite database (documented + endpoint)
-- [ ] User guide and LAN deployment guide (reverse proxy, HTTPS)
-- [ ] Semver releases with changelog and upgrade notes
+- [x] Docker image + compose example (`Dockerfile`,
+      `docker-compose.yml`; server-only image, non-root, `/data`
+      volume, 401-tolerant healthcheck — validated by inspection,
+      build it once locally before relying on it)
+- [x] Windows installer / portable zip; Linux packages
+      (`packaging/windows/zk-attendance-tool.iss` +
+      `make-portable.ps1`, `packaging/linux/` systemd unit +
+      `install.sh` + `.desktop`; release workflow builds all three
+      artifacts on tags — installer script not yet compiled/tested
+      on a real Windows machine, first tagged CI run is its test)
+- [x] Backup/restore of the SQLite database (documented + endpoint:
+      `GET /api/v1/admin/backup`,
+      `POST /api/v1/admin/restore?confirm=true`, admin-only, plus
+      scheduled-backup examples in the deployment guide)
+- [x] User guide and LAN deployment guide (reverse proxy, HTTPS)
+      (`docs/user-guide.md` vi+en, `docs/deployment.md`)
+- [x] Semver releases with changelog and upgrade notes
+      (`docs/releasing.md` checklist + release-notes template)
 
 ## Non-goals
 

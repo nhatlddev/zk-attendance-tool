@@ -1,0 +1,50 @@
+# zk-attendance-tool — Docker Compose example (zk-api server + dashboard).
+#
+# Quick start:
+#   1. Uncomment ZK_ADMIN_USERNAME / ZK_ADMIN_PASSWORD below and set a
+#      strong password (first run only — the container binds 0.0.0.0
+#      and zk-api refuses a non-loopback bind until authentication is
+#      in force, so without this the container exits at startup).
+#   2. docker compose up -d --build
+#   3. Open http://<this-host>:8787/ and log in.
+#   4. Remove the ZK_ADMIN_* lines again (the account now exists).
+#
+# Full guide: docs/deployment.md. The desktop GUI is not in the image.
+
+services:
+  zk-api:
+    build: .
+    image: zk-attendance-tool:latest
+    container_name: zk-attendance-tool
+    restart: unless-stopped
+    ports:
+      # Dashboard + API. Restrict to localhost instead by using
+      # "127.0.0.1:8787:8787" if you put a reverse proxy in front.
+      - "8787:8787"
+    environment:
+      ZK_API_BIND: "0.0.0.0:8787"
+      ZK_DB_PATH: "/data/zk-attendance.db"
+      # --- first-run admin bootstrap (set once, then remove) ---
+      # ZK_ADMIN_USERNAME: "admin"
+      # ZK_ADMIN_PASSWORD: "change-me-to-a-strong-password"
+      # --- optional ---
+      # ZK_API_TOKEN: "legacy-admin-api-key"   # X-Api-Key admin access
+      # ZK_DEVICE_PASSWORD: "0"                # ZKTeco comm password
+      # ZK_API_DOCS: "on"                      # /docs + /openapi.json; "off" disables
+      # ZK_SYNC_INTERVAL_SECS: "300"           # scheduled device sync
+      # ZK_WEBHOOK_URL: "https://example.com/punch-hook"
+      # ZK_WEBHOOK_SECRET: "webhook-signing-secret"
+    volumes:
+      # SQLite database. Back this volume up (see docs/deployment.md).
+      - zk-data:/data
+    healthcheck:
+      # curl exits 0 for any HTTP response, including the 401 /health
+      # returns once auth is set up (= alive); non-zero = unreachable.
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  zk-data:

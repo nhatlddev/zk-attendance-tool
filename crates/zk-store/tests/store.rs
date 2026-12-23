@@ -404,3 +404,175 @@ fn reports_overview_employees_monthly_and_search() {
         .unwrap();
     assert_eq!(total, 2);
 }
+
+// ---- backup / restore ----
+
+fn temp_db_path(tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("zk-store-{tag}-{}.db", std::process::id()))
+}
+
+fn remove_db_files(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        let _ = std::fs::remove_file(std::path::PathBuf::from(sidecar));
+    }
+}
+
+/// Write `bytes` to a temp file, mutate it with raw SQL, read it back.
+fn mutated_backup(tag: &str, bytes: &[u8], sql: &str) -> Vec<u8> {
+    let path = temp_db_path(tag);
+    remove_db_files(&path);
+    std::fs::write(&path, bytes).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(sql).unwrap();
+    }
+    let mutated = std::fs::read(&path).unwrap();
+    remove_db_files(&path);
+    mutated
+}
+
+#[test]
+fn backup_restore_roundtrip_replaces_data() {
+    let source = Store::open_in_memory().unwrap();
+    source.create_user("admin", "hash-a", Role::Admin).unwrap();
+    source
+        .insert_attendance(&[record("1", "2026-12-23 08:01:00", 0)])
+        .unwrap();
+    source.audit("admin", "test_action", "").unwrap();
+
+    let bytes = source.backup_bytes().unwrap();
+    assert!(
+        bytes.starts_with(b"SQLite format 3\0"),
+        "backup must be a standalone SQLite file"
+    );
+
+    // Restore into a file-backed store holding different data: the
+    // backup replaces it wholesale and survives a reopen (WAL path).
+    let path = temp_db_path("roundtrip");
+    remove_db_files(&path);
+    {
+        let target = Store::open(&path).unwrap();
+        target.create_user("other", "hash-o", Role::Viewer).unwrap();
+        let info = target.restore_bytes(&bytes).unwrap();
+        assert_eq!(info.from_version, zk_store::migrations::latest_version());
+        assert_eq!(target.user_count().unwrap(), 1);
+        assert!(target.user_by_username("admin").unwrap().is_some());
+        assert!(target.user_by_username("other").unwrap().is_none());
+        let (_, total) = target
+            .list_attendance(&AttendanceFilter::default())
+            .unwrap();
+        assert_eq!(total, 1);
+        let (entries, _) = target.list_audit(10, 0).unwrap();
+        assert!(entries.iter().any(|entry| entry.action == "test_action"));
+
+        // Mutate, then restore the same bytes again: mutation is gone.
+        target.create_user("extra", "hash-e", Role::Viewer).unwrap();
+        assert_eq!(target.user_count().unwrap(), 2);
+        target.restore_bytes(&bytes).unwrap();
+        assert_eq!(target.user_count().unwrap(), 1);
+    }
+    {
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.user_count().unwrap(), 1);
+        assert_eq!(
+            reopened.schema_version().unwrap(),
+            zk_store::migrations::latest_version()
+        );
+    }
+    remove_db_files(&path);
+}
+
+#[test]
+fn restore_rejects_invalid_bytes_and_keeps_data() {
+    let store = Store::open_in_memory().unwrap();
+    store.create_user("admin", "hash-a", Role::Admin).unwrap();
+
+    // A healthy SQLite file that is not a zk-attendance backup.
+    let foreign_path = temp_db_path("foreign");
+    remove_db_files(&foreign_path);
+    {
+        let conn = rusqlite::Connection::open(&foreign_path).unwrap();
+        conn.execute_batch("CREATE TABLE foo (id INTEGER); PRAGMA user_version = 1;")
+            .unwrap();
+    }
+    let foreign = std::fs::read(&foreign_path).unwrap();
+    remove_db_files(&foreign_path);
+
+    let mut magic_then_garbage = b"SQLite format 3\0".to_vec();
+    magic_then_garbage.extend_from_slice(&[0u8; 512]);
+
+    for (label, bytes) in [
+        ("empty", Vec::new()),
+        ("not sqlite", b"this is not a database file at all".to_vec()),
+        ("truncated header", b"SQLite format 3".to_vec()),
+        ("magic then garbage", magic_then_garbage),
+        ("foreign sqlite", foreign),
+    ] {
+        let err = store.restore_bytes(&bytes).unwrap_err();
+        assert!(
+            matches!(err, StoreError::Invalid(_)),
+            "{label}: expected Invalid, got {err}"
+        );
+        // Current database untouched.
+        assert_eq!(store.user_count().unwrap(), 1, "{label}");
+        assert!(
+            store.user_by_username("admin").unwrap().is_some(),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn restore_rejects_newer_schema_version() {
+    let source = Store::open_in_memory().unwrap();
+    source.create_user("admin", "hash-a", Role::Admin).unwrap();
+    let bytes = source.backup_bytes().unwrap();
+    let newer = mutated_backup(
+        "newer",
+        &bytes,
+        &format!(
+            "PRAGMA user_version = {};",
+            zk_store::migrations::latest_version() + 1
+        ),
+    );
+
+    let target = Store::open_in_memory().unwrap();
+    target.create_user("keeper", "hash-k", Role::Admin).unwrap();
+    let err = target.restore_bytes(&newer).unwrap_err();
+    assert!(matches!(err, StoreError::Invalid(_)), "got: {err}");
+    assert!(err.to_string().contains("unsupported"), "got: {err}");
+    assert_eq!(target.user_count().unwrap(), 1);
+    assert!(target.user_by_username("keeper").unwrap().is_some());
+}
+
+#[test]
+fn restore_upgrades_older_schema() {
+    let source = Store::open_in_memory().unwrap();
+    source.create_user("admin", "hash-a", Role::Admin).unwrap();
+    let bytes = source.backup_bytes().unwrap();
+    // Roll the backup back to schema v1 by undoing the v2 migration.
+    let v1 = mutated_backup(
+        "v1",
+        &bytes,
+        "DROP TABLE device_status_events;
+         ALTER TABLE devices DROP COLUMN status;
+         ALTER TABLE devices DROP COLUMN last_sync_at;
+         ALTER TABLE devices DROP COLUMN last_error;
+         PRAGMA user_version = 1;",
+    );
+
+    let target = Store::open_in_memory().unwrap();
+    let info = target.restore_bytes(&v1).unwrap();
+    assert_eq!(info.from_version, 1);
+    assert_eq!(
+        target.schema_version().unwrap(),
+        zk_store::migrations::latest_version(),
+        "older backup must be migrated up on restore"
+    );
+    assert!(target.user_by_username("admin").unwrap().is_some());
+    // v2 columns/tables are back and queryable.
+    assert!(target.list_devices().unwrap().is_empty());
+}

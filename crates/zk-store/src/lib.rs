@@ -27,7 +27,7 @@ pub use model::{
     DeviceUpsert, Employee, MonthlySummaryRow, OverviewStats, Role, Session, StoredAttendance,
     StoredDevice, User,
 };
-pub use store::Store;
+pub use store::{RestoreInfo, Store};
 
 /// Current UTC time formatted as `YYYY-MM-DDTHH:MM:SSZ`, the timestamp
 /// format used for `created_at`-style columns in this crate.

@@ -18,8 +18,8 @@ use zk_store::{AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, S
 
 use super::dto::{
     AttendanceResponse, DeviceUserDto, EmployeesResponse, HealthResponse, MonthlyReportResponse,
-    OverviewResponse, ProbeRequest, ProbeResponse, ScanResponse, StatusHistoryResponse,
-    StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
+    OverviewResponse, ProbeRequest, ProbeResponse, RestoreResponse, ScanResponse,
+    StatusHistoryResponse, StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
 };
 use super::export;
 use super::live::{LiveHub, LiveStreamEvent};
@@ -484,6 +484,38 @@ impl DeviceService {
             ),
         );
         Ok(bytes)
+    }
+
+    /// Download a whole-database backup (admin only; enforced by the
+    /// handler). The audit entry is written *before* the snapshot so
+    /// the backup itself records that it was taken, and by whom.
+    pub fn backup_database(&self, actor: &str) -> Result<Vec<u8>, ApiError> {
+        self.audit(actor, "backup_download", "database backup downloaded");
+        Ok(self.store.backup_bytes()?)
+    }
+
+    /// Replace the whole database with an uploaded backup (admin
+    /// only; enforced by the handler). The store validates the file
+    /// before touching live data; the audit entry is written *after*
+    /// the restore, into the restored database, so the trail survives
+    /// in the data now in place. Sessions/accounts from before the
+    /// restore may no longer exist — clients must log in again.
+    pub fn restore_database(&self, actor: &str, bytes: &[u8]) -> Result<RestoreResponse, ApiError> {
+        let info = self.store.restore_bytes(bytes)?;
+        let schema_version = self.store.schema_version()?;
+        self.audit(
+            actor,
+            "restore_database",
+            &format!(
+                "database restored from backup (schema v{} -> v{schema_version}, {} bytes)",
+                info.from_version,
+                bytes.len()
+            ),
+        );
+        Ok(RestoreResponse {
+            status: "ok",
+            schema_version,
+        })
     }
 
     /// Best-effort audit append (see `AuthService::audit`).

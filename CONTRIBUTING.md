@@ -74,3 +74,14 @@ data in tests and screenshots.
 ## Code of conduct
 
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
+
+## Release process
+
+Releases are semver-tagged (`vX.Y.Z`); pushing a tag runs
+`.github/workflows/release.yml`, which builds the Windows portable
+zip + Inno Setup installer and the Linux tarball (with systemd
+packaging) and uploads them to the GitHub Release. The full
+checklist — version bump location, changelog, upgrade-notes
+template, artifact verification — is in
+[docs/releasing.md](docs/releasing.md); packaging details are in
+[packaging/README.md](packaging/README.md).
