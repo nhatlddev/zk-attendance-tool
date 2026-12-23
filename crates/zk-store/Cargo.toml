@@ -1,0 +1,22 @@
+[package]
+name = "zk-store"
+description = "SQLite persistence for zk-attendance-tool: users, sessions, API keys, devices, employees, attendance records, audit log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "zk_store"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,6 +1,8 @@
 # ZK Attendance Tool
 
-A cross-platform desktop application (Rust + egui/eframe) for scanning, reading, and real-time tracing ZKTeco attendance terminals over LAN (TCP/UDP port 4370).
+An open-source, self-hosted attendance platform for ZKTeco terminals over LAN (TCP/UDP port 4370): a cross-platform desktop app (Rust + egui/eframe) plus an HTTP API server (`zk-api`, axum + SQLite) with login, roles, API keys, persistent attendance data and an audit log — one binary, no cloud, no external database.
+
+See [docs/roadmap.md](docs/roadmap.md) for the vision and phased plan, and [docs/architecture.md](docs/architecture.md) for the crate/layer map.
 
 ## Features
 
@@ -12,6 +14,7 @@ A cross-platform desktop application (Rust + egui/eframe) for scanning, reading,
 - **Export** — CSV (UTF-8 BOM, Excel-friendly) and `.log` (plain text).
 - **Cache** — Auto-save/load `state.json` (devices, records, user names, logs, settings); retention limits 800 k records / 5 k log lines; background writer thread avoids UI jank.
 - **UI** — 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark / System theme; scalable font 0.80–1.60; persistent settings.
+- **API Server** — `zk-api`: username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), audit log, embedded multilingual docs/test page and OpenAPI spec.
 
 ## Architecture
 
@@ -22,9 +25,11 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  ├─ zk-core/   # domain layer — NO GUI dependency
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
 │  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
-│  ├─ zk-api/    # localhost HTTP/JSON API  (lib `zk_api` + bin `zk-api`, 31 tests)
+│  ├─ zk-store/  # SQLite persistence (repository API, migrations, 8 tests)
+│  │   model.rs  · error.rs  · migrations.rs  · store/
+│  ├─ zk-api/    # HTTP API server, axum + auth (lib `zk_api` + bin `zk-api`, 43 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
-│  │   http/  · application/  · ports/  · infrastructure/
+│  │   http/  · application/  · ports/  · infrastructure/  · assets/ (docs + OpenAPI)
 │  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
        main.rs · fonts.rs · theme.rs · state.rs
        i18n/{mod,vi,en,zh_cn,zh_tw}.rs          (5 unit tests)
@@ -33,7 +38,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 
 - **Domain layer (`zk-core`)** has zero GUI dependencies; communicates via `mpsc` channels sending `WorkerEvent` to the UI.
 - **UI layer (`zk-app`)** uses `eframe`/`egui` 0.32; loads Segoe UI + Microsoft YaHei / JhengHei / SimSun for CJK glyphs.
-- **API layer (`zk-api`)** is layered `http → application → ports ← infrastructure`; see [docs/architecture.md](docs/architecture.md) for the crate map, dependency rules, and how to add an endpoint.
+- **API layer (`zk-api`)** is layered `http (axum) → application → ports ← infrastructure`, with persistence behind the `zk-store` repository API; see [docs/architecture.md](docs/architecture.md) for the crate map, dependency rules, role matrix, and how to add an endpoint.
 
 ## Requirements
 
@@ -47,53 +52,85 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 git clone <your-repo>
 cd zk-attendance-tool
 cargo run --release -p zk-app   # launch the desktop app
-cargo test --workspace          # 44 tests (5 i18n + 8 core + 31 api)
+cargo test --workspace          # 64 tests (5 i18n + 8 core + 8 store + 43 api)
 ```
 
 Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan devices**.
 
-## HTTP API (zk-api)
+## HTTP API server (zk-api)
 
-`zk-api` is a small HTTP/JSON server over `zk-core` for integrating with HR /
-payroll software. It has no extra dependencies beyond the workspace crates.
+`zk-api` is an axum/tokio HTTP/JSON server over `zk-core` for tracing
+attendance and integrating with HR / payroll software. It persists
+devices, employees and attendance records in SQLite (bundled — no
+system database needed), with login, roles, API keys and an audit log.
 
 ```powershell
 cargo run -p zk-api            # listens on http://127.0.0.1:8787
-# then open the built-in docs/test page in your browser:
+# First run: create the first admin (exactly once), then open the
+# built-in docs/test page:
+curl -X POST http://127.0.0.1:8787/api/v1/auth/setup -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
 #   http://127.0.0.1:8787/docs
 ```
 
 Attendance data is personnel data, so the API binds **localhost only** by
-default. Environment variables:
+default, and a non-loopback bind is refused until authentication is in
+force (`ZK_API_TOKEN` set, or at least one user account exists — do the
+first setup on loopback, or bootstrap via `ZK_ADMIN_*`). Environment
+variables:
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. A non-loopback address is refused unless `ZK_API_TOKEN` is set. |
-| `ZK_API_TOKEN` | *(unset)* | When set, every API request must carry this value in the `X-Api-Key` header (`/docs` and `/openapi.json` are exempt so the docs page can load). |
+| `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. |
+| `ZK_API_TOKEN` | *(unset)* | Legacy admin API key: requests carrying it in `X-Api-Key` authenticate as admin. Optional once accounts exist. |
 | `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
 | `ZK_API_DOCS` | `on` | Embedded docs/test page at `/docs` + OpenAPI spec at `/openapi.json`. Set to `off` to disable both. |
+| `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file (users, sessions, API keys, devices, employees, records, audit log). |
+| `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run bootstrap: when both are set and no account exists, this admin is created at startup. |
+
+**Authentication.** After setup, every API endpoint requires one of: a
+login session (`POST /api/v1/auth/login`, then `Authorization: Bearer
+<token>` or the `zk_session` HttpOnly cookie; 7-day expiry), an API key
+(`zk_…`, Bearer or `X-Api-Key`; plaintext shown once at creation), or the
+legacy `ZK_API_TOKEN`. Passwords are Argon2-hashed; only SHA-256 hashes
+of session tokens/API keys are stored. Five consecutive failed logins
+lock the username for 60 seconds. `/docs`, `/openapi.json`, login and
+the one-time setup are public.
+
+**Roles.** `viewer` is read-only (`/health`, stored data). `admin`
+additionally runs device operations (probe/scan/download) and manages
+users, API keys and the audit log. Probe/scan/download persist what
+they learn (deduplicated) and are audit-logged.
 
 Endpoints (all responses are JSON; errors are `{"error": "..."}` with a
-matching HTTP status — 400 invalid input, 401 missing/invalid API key,
-404 unknown path, 405 wrong method, 502 device failure, 504 device timeout):
+matching HTTP status — 400 invalid input, 401 missing/invalid
+credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
+409 conflict, 429 login lockout, 502 device failure, 504 device timeout):
 
-| Endpoint | Description |
-|----------|-------------|
-| `GET /docs` | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels per endpoint (self-contained, works offline; `/` redirects here) |
-| `GET /openapi.json` | OpenAPI 3.0 description of this API |
-| `GET /health` | `{"status":"ok","version":"..."}` |
-| `POST /api/v1/devices/probe` | Body `{"ip":"192.168.1.201","port":4370}` (`port` optional) → device info + user list |
-| `GET /api/v1/devices?range=192.168.1.0/24` | Scan a range (CIDR / interval / list, max 4 096 hosts; `range` defaults to the configured scan range, optional `port`) → devices found |
-| `GET /api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23` | Attendance history of one device; `from`/`to` accept `YYYY-MM-DD` (whole day) or `YYYY-MM-DD HH:MM:SS`, optional `port` |
+| Endpoint | Role | Description |
+|----------|------|-------------|
+| `GET /docs` | public | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels (self-contained, works offline; `/` redirects here) |
+| `GET /openapi.json` | public | OpenAPI 3.0 description of this API |
+| `POST /api/v1/auth/setup` | public, once | Create the first admin; returns a session token + cookie (409 after setup) |
+| `POST /api/v1/auth/login` | public | Username/password → session token + cookie |
+| `POST /api/v1/auth/logout` | any | Invalidate the session |
+| `GET /api/v1/auth/me` | any | Who the presented credentials are |
+| `GET /health` | any | `{"status":"ok","version":"..."}` |
+| `POST /api/v1/devices/probe` | admin | Body `{"ip":"192.168.1.201","port":4370}` (`port` optional) → device info + user list; persists both |
+| `GET /api/v1/devices?range=192.168.1.0/24` | admin | Scan a range (CIDR / interval / list, max 4 096 hosts) → devices found; persists them |
+| `GET /api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23` | admin | Download attendance history (persisted, deduplicated), return the date-filtered view |
+| `GET /api/v1/stored/devices` | viewer+ | Devices persisted by earlier probes/scans |
+| `GET /api/v1/stored/attendance?from=&to=&ip=&user_id=&limit=&offset=` | viewer+ | Persisted records, filtered and paged (newest first) |
+| `GET`/`POST /api/v1/users`, `DELETE /api/v1/users/{id}` | admin | Manage login accounts |
+| `GET`/`POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` | admin | Manage API keys (POST returns the plaintext once; DELETE revokes) |
+| `GET /api/v1/audit-log?limit=&offset=` | admin | Audit log, newest first |
 
 Try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:
 
 ```powershell
-curl http://127.0.0.1:8787/health
-curl -X POST http://127.0.0.1:8787/api/v1/devices/probe -H "Content-Type: application/json" -d "{\"ip\":\"192.168.1.201\"}"
-curl "http://127.0.0.1:8787/api/v1/devices?range=192.168.1.0/24"
-curl "http://127.0.0.1:8787/api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23"
-# With ZK_API_TOKEN set, add:  -H "X-Api-Key: <your-token>"
+curl -X POST http://127.0.0.1:8787/api/v1/auth/login -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
+curl http://127.0.0.1:8787/health -H "Authorization: Bearer <session-token>"
+curl -X POST http://127.0.0.1:8787/api/v1/devices/probe -H "Authorization: Bearer <session-token>" -H "Content-Type: application/json" -d "{\"ip\":\"192.168.1.201\"}"
+curl "http://127.0.0.1:8787/api/v1/stored/attendance?from=2026-12-01&to=2026-12-23" -H "X-Api-Key: zk_<api-key>"
 ```
 
 ## Language Support
@@ -130,31 +167,8 @@ theme = "system"            # dark / light / system
 
 ## License
 
-**MIT License** — free for personal and commercial use.
-
-```
-MIT License
-
-Copyright (c) 2024
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+**MIT License** — free for personal and commercial use. See
+[LICENSE](LICENSE).
 
 ---
 

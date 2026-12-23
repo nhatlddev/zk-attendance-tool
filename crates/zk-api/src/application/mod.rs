@@ -1,10 +1,14 @@
 //! Application layer: use-cases and their DTOs.
 //!
 //! This layer validates input, applies business rules (scan cap, date
-//! filtering) and calls the [`crate::ports::DeviceGateway`] port. It has
-//! no HTTP types and never opens a device session itself.
+//! filtering, RBAC, login lockout) and calls the
+//! [`crate::ports::DeviceGateway`] port plus the `zk-store` repository
+//! API. It has no HTTP types and never opens a device session or
+//! writes SQL itself.
 
+pub mod auth;
 pub mod dto;
 pub mod service;
 
+pub use auth::{AuthService, Credentials, Principal, PrincipalKind};
 pub use service::{DeviceService, MAX_SCAN_HOSTS};

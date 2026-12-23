@@ -1,0 +1,256 @@
+//! Integration tests for the store repository API (in-memory + file DB).
+
+use zk_store::{AttendanceFilter, AttendanceInsert, DeviceUpsert, Role, Store, StoreError};
+
+fn record(user: &str, timestamp: &str, punch: u8) -> AttendanceInsert {
+    AttendanceInsert {
+        device_ip: "192.168.1.201".to_string(),
+        device_port: 4370,
+        user_id_on_device: user.to_string(),
+        timestamp: timestamp.to_string(),
+        status: 1,
+        punch,
+        source: "history".to_string(),
+    }
+}
+
+#[test]
+fn migrations_are_idempotent_and_versioned() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(
+        store.schema_version().unwrap(),
+        zk_store::migrations::latest_version()
+    );
+
+    // Reopening a file database must not re-apply or fail.
+    let path = std::env::temp_dir().join(format!("zk-store-test-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        let store = Store::open(&path).unwrap();
+        store.create_user("admin", "hash", Role::Admin).unwrap();
+    }
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.user_count().unwrap(), 1);
+        assert_eq!(
+            store.schema_version().unwrap(),
+            zk_store::migrations::latest_version()
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(path.with_extension("db-wal"));
+    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+}
+
+#[test]
+fn user_crud_and_uniqueness() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.user_count().unwrap(), 0);
+
+    let admin = store.create_user("admin", "hash-a", Role::Admin).unwrap();
+    let viewer = store.create_user("viewer", "hash-v", Role::Viewer).unwrap();
+    assert_eq!(store.user_count().unwrap(), 2);
+    assert_eq!(store.list_users().unwrap().len(), 2);
+    assert_eq!(
+        store.user_by_username("admin").unwrap().unwrap().id,
+        admin.id
+    );
+    assert!(store.user_by_username("nobody").unwrap().is_none());
+
+    // Duplicate username is a typed conflict, not a raw SQL error.
+    let err = store
+        .create_user("admin", "hash-x", Role::Viewer)
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Conflict(_)), "got: {err}");
+
+    // Password hashes never serialize.
+    let json = serde_json::to_string(&admin).unwrap();
+    assert!(!json.contains("hash-a"), "hash leaked in JSON: {json}");
+    assert!(json.contains("\"role\":\"admin\""));
+
+    assert!(store.delete_user(viewer.id).unwrap());
+    assert!(!store.delete_user(viewer.id).unwrap());
+    assert_eq!(store.user_count().unwrap(), 1);
+}
+
+#[test]
+fn sessions_join_user_and_cascade_on_delete() {
+    let store = Store::open_in_memory().unwrap();
+    let user = store.create_user("admin", "hash", Role::Admin).unwrap();
+    store
+        .create_session("token-hash", user.id, "2999-01-01T00:00:00Z")
+        .unwrap();
+
+    let (session, found) = store.session_user("token-hash").unwrap().unwrap();
+    assert_eq!(session.user_id, user.id);
+    assert_eq!(found.username, "admin");
+    assert!(store.session_user("wrong-hash").unwrap().is_none());
+
+    // Expired-session cleanup only removes expired rows.
+    store
+        .create_session("old-hash", user.id, "2000-01-01T00:00:00Z")
+        .unwrap();
+    assert_eq!(
+        store
+            .delete_expired_sessions("2026-01-01T00:00:00Z")
+            .unwrap(),
+        1
+    );
+    assert!(store.session_user("token-hash").unwrap().is_some());
+
+    // Deleting the user cascades to sessions.
+    store.delete_user(user.id).unwrap();
+    assert!(store.session_user("token-hash").unwrap().is_none());
+    assert!(!store.delete_session("token-hash").unwrap());
+}
+
+#[test]
+fn api_key_lifecycle() {
+    let store = Store::open_in_memory().unwrap();
+    let key = store
+        .create_api_key("payroll", "key-hash", Role::Viewer)
+        .unwrap();
+    assert_eq!(store.list_api_keys().unwrap().len(), 1);
+    assert_eq!(
+        store.api_key_by_hash("key-hash").unwrap().unwrap().id,
+        key.id
+    );
+
+    store.touch_api_key(key.id).unwrap();
+    assert!(store
+        .api_key_by_id(key.id)
+        .unwrap()
+        .unwrap()
+        .last_used_at
+        .is_some());
+
+    // Revoked keys no longer authenticate but stay listed for audit.
+    assert!(store.revoke_api_key(key.id).unwrap());
+    assert!(!store.revoke_api_key(key.id).unwrap());
+    assert!(store.api_key_by_hash("key-hash").unwrap().is_none());
+    let listed = store.list_api_keys().unwrap();
+    assert!(listed[0].revoked);
+    let json = serde_json::to_string(&listed[0]).unwrap();
+    assert!(!json.contains("key-hash"), "hash leaked in JSON: {json}");
+}
+
+#[test]
+fn device_upsert_preserves_first_seen_and_known_fields() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_device(&DeviceUpsert {
+            ip: "192.168.1.201".to_string(),
+            port: 4370,
+            serial: Some("ABC123".to_string()),
+            name: Some("Gate".to_string()),
+            users_count: Some(42),
+            ..Default::default()
+        })
+        .unwrap();
+    let first = store.list_devices().unwrap().remove(0);
+    assert_eq!(first.serial.as_deref(), Some("ABC123"));
+    assert_eq!(first.users_count, Some(42));
+
+    // A later partial sighting refreshes counts but keeps identity data.
+    store
+        .upsert_device(&DeviceUpsert {
+            ip: "192.168.1.201".to_string(),
+            port: 4370,
+            name: Some(String::new()),
+            records_count: Some(1000),
+            ..Default::default()
+        })
+        .unwrap();
+    let devices = store.list_devices().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].first_seen, first.first_seen);
+    assert_eq!(devices[0].name.as_deref(), Some("Gate"));
+    assert_eq!(devices[0].records_count, Some(1000));
+}
+
+#[test]
+fn employees_upsert_and_list() {
+    let store = Store::open_in_memory().unwrap();
+    let users = vec![
+        ("1".to_string(), "An".to_string()),
+        ("2".to_string(), "Binh".to_string()),
+    ];
+    assert_eq!(
+        store
+            .upsert_employees("192.168.1.201", 4370, &users)
+            .unwrap(),
+        2
+    );
+    // Rename one employee; the other must survive a partial list.
+    store
+        .upsert_employees(
+            "192.168.1.201",
+            4370,
+            &[("1".to_string(), "An Nguyen".to_string())],
+        )
+        .unwrap();
+    let employees = store.list_employees("192.168.1.201", 4370).unwrap();
+    assert_eq!(employees.len(), 2);
+    assert_eq!(employees[0].name, "An Nguyen");
+    assert_eq!(employees[1].name, "Binh");
+}
+
+#[test]
+fn attendance_dedup_filters_and_paging() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_employees(
+            "192.168.1.201",
+            4370,
+            &[("1".to_string(), "An".to_string())],
+        )
+        .unwrap();
+    let batch = vec![
+        record("1", "2026-12-01 07:59:00", 0),
+        record("1", "2026-12-01 17:30:00", 1),
+        record("2", "2026-12-02 08:01:00", 0),
+    ];
+    assert_eq!(store.insert_attendance(&batch).unwrap(), 3);
+    // Re-downloading the same history inserts nothing new.
+    assert_eq!(store.insert_attendance(&batch).unwrap(), 0);
+    assert_eq!(store.attendance_count().unwrap(), 3);
+
+    let (page, total) = store
+        .list_attendance(&AttendanceFilter {
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(total, 3);
+    // Newest first, employee name joined when known.
+    assert_eq!(page[0].timestamp, "2026-12-02 08:01:00");
+    assert_eq!(page[0].user_name, None);
+    assert_eq!(page[1].user_name.as_deref(), Some("An"));
+
+    let (page, total) = store
+        .list_attendance(&AttendanceFilter {
+            from: Some("2026-12-01 00:00:00".to_string()),
+            to: Some("2026-12-01 23:59:59".to_string()),
+            user_id_on_device: Some("1".to_string()),
+            limit: 1,
+            offset: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(total, 2);
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].timestamp, "2026-12-01 07:59:00");
+}
+
+#[test]
+fn audit_log_appends_and_pages() {
+    let store = Store::open_in_memory().unwrap();
+    store.audit("admin", "login", "ok").unwrap();
+    store.audit("admin", "probe", "192.168.1.201:4370").unwrap();
+    let (page, total) = store.list_audit(1, 0).unwrap();
+    assert_eq!(total, 2);
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].action, "probe");
+    let (page, _) = store.list_audit(10, 1).unwrap();
+    assert_eq!(page[0].action, "login");
+}

@@ -21,6 +21,26 @@
         },
         "description": "Invalid IP/port/JSON/query/date/range"
       },
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Conflicts with current state (setup already done, duplicate username, last admin)"
+      },
+      "Forbidden": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Authenticated, but the role does not allow this operation (viewer is read-only)"
+      },
       "GatewayTimeout": {
         "content": {
           "application/json": {
@@ -41,6 +61,26 @@
         },
         "description": "Known path, wrong method; Allow header names the right one"
       },
+      "NotFound": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Unknown path or missing resource"
+      },
+      "TooManyRequests": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Too many failed login attempts; username temporarily locked"
+      },
       "Unauthorized": {
         "content": {
           "application/json": {
@@ -49,10 +89,93 @@
             }
           }
         },
-        "description": "Missing or invalid X-Api-Key header (only when ZK_API_TOKEN is set)"
+        "description": "Missing or invalid credentials (session token, API key, or legacy X-Api-Key)"
       }
     },
     "schemas": {
+      "Account": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "role",
+          "created_at",
+          "disabled"
+        ],
+        "type": "object"
+      },
+      "ApiKey": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "viewer"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "created_at",
+          "last_used_at",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "ApiKeysResponse": {
+        "properties": {
+          "api_keys": {
+            "items": {
+              "$ref": "#/components/schemas/ApiKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "api_keys"
+        ],
+        "type": "object"
+      },
       "AttendanceRecord": {
         "properties": {
           "device": {
@@ -122,6 +245,156 @@
           "count",
           "truncated",
           "records"
+        ],
+        "type": "object"
+      },
+      "AuditEntry": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ts": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "actor",
+          "action",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "AuditLogResponse": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "count",
+          "entries"
+        ],
+        "type": "object"
+      },
+      "CreateApiKeyRequest": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "viewer"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CreateApiKeyResponse": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "description": "Plaintext API key (zk_...), shown exactly once",
+            "type": "string"
+          },
+          "last_used_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "viewer"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "created_at",
+          "revoked",
+          "key"
+        ],
+        "type": "object"
+      },
+      "CreateUserRequest": {
+        "properties": {
+          "password": {
+            "format": "password",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "type": "object"
+      },
+      "CredentialsRequest": {
+        "properties": {
+          "password": {
+            "format": "password",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
         ],
         "type": "object"
       },
@@ -214,6 +487,50 @@
         ],
         "type": "object"
       },
+      "LoginResponse": {
+        "properties": {
+          "token": {
+            "description": "Session bearer token (also set as zk_session cookie)",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/Account"
+          }
+        },
+        "required": [
+          "token",
+          "user"
+        ],
+        "type": "object"
+      },
+      "MeResponse": {
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "viewer"
+            ],
+            "type": "string"
+          },
+          "user": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Account"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "actor",
+          "role",
+          "user"
+        ],
+        "type": "object"
+      },
       "ProbeRequest": {
         "properties": {
           "ip": {
@@ -284,6 +601,164 @@
         ],
         "type": "object"
       },
+      "StatusResponse": {
+        "properties": {
+          "status": {
+            "example": "ok",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "StoredAttendanceRecord": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "device_ip": {
+            "type": "string"
+          },
+          "device_port": {
+            "type": "integer"
+          },
+          "punch": {
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "history",
+              "live"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "timestamp": {
+            "example": "2026-12-23 08:01:00",
+            "type": "string"
+          },
+          "user_id_on_device": {
+            "type": "string"
+          },
+          "user_name": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_ip",
+          "device_port",
+          "user_id_on_device",
+          "timestamp",
+          "status",
+          "punch",
+          "source",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "StoredAttendanceResponse": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/StoredAttendanceRecord"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "count",
+          "limit",
+          "offset",
+          "records"
+        ],
+        "type": "object"
+      },
+      "StoredDevice": {
+        "properties": {
+          "firmware": {
+            "nullable": true,
+            "type": "string"
+          },
+          "first_seen": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "last_seen": {
+            "type": "string"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "records_count": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "serial": {
+            "nullable": true,
+            "type": "string"
+          },
+          "users_count": {
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ip",
+          "port",
+          "first_seen",
+          "last_seen"
+        ],
+        "type": "object"
+      },
+      "StoredDevicesResponse": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/StoredDevice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "devices"
+        ],
+        "type": "object"
+      },
       "User": {
         "properties": {
           "name": {
@@ -298,26 +773,183 @@
           "name"
         ],
         "type": "object"
+      },
+      "UsersResponse": {
+        "properties": {
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/Account"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "users"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
       "ApiKeyAuth": {
-        "description": "Required on API endpoints only when the server runs with ZK_API_TOKEN set. /docs and /openapi.json are exempt.",
+        "description": "API key (zk_...) or legacy ZK_API_TOKEN in the X-Api-Key header.",
         "in": "header",
         "name": "X-Api-Key",
         "type": "apiKey"
+      },
+      "BearerAuth": {
+        "description": "Login session token or API key as a Bearer token. Browsers may use the zk_session HttpOnly cookie instead.",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
   "info": {
-    "description": "Localhost HTTP/JSON API over zk-core for ZKTeco attendance terminals. Binds 127.0.0.1:8787 by default (ZK_API_BIND). When ZK_API_TOKEN is set, every API endpoint requires the X-Api-Key header; /docs and /openapi.json stay public so the docs page can load. Disable both with ZK_API_DOCS=off.",
+    "description": "HTTP/JSON API server for ZKTeco attendance terminals (axum + SQLite). Binds 127.0.0.1:8787 by default (ZK_API_BIND). Authentication: login session (Authorization: Bearer <token> or zk_session cookie), API key (Bearer or X-Api-Key, zk_ prefix), or the legacy ZK_API_TOKEN as an admin key. Roles: viewer is read-only (health, stored data); admin additionally runs device operations and manages users/API keys/audit log. First run: POST /api/v1/auth/setup once (or ZK_ADMIN_USERNAME/ZK_ADMIN_PASSWORD). /docs and /openapi.json stay public; disable both with ZK_API_DOCS=off.",
     "title": "zk-api",
     "version": "0.2.0"
   },
   "openapi": "3.0.3",
   "paths": {
+    "/api/v1/api-keys": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeysResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "List API keys (admin; hashes/plaintext never shown)",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateApiKeyResponse"
+                }
+              }
+            },
+            "description": "Created key; copy `key` now, it is not stored"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Create an API key (admin; plaintext shown once)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/api-keys/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "description": "API key id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Revoke an API key (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/attendance": {
       "get": {
+        "description": "Admin only. Downloads full history, persists it deduplicated, returns the date-filtered view; audited.",
         "operationId": "getAttendance",
         "parameters": [
           {
@@ -380,6 +1012,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
           },
@@ -392,9 +1027,11 @@
         },
         "security": [
           {
-            "ApiKeyAuth": []
+            "BearerAuth": []
           },
-          {}
+          {
+            "ApiKeyAuth": []
+          }
         ],
         "summary": "Download one terminal's attendance history, filtered by date",
         "tags": [
@@ -402,8 +1039,222 @@
         ]
       }
     },
+    "/api/v1/audit-log": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Page size 1-5000 (default 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page offset (default 0)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Audit log, newest first (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "description": "Sessions last 7 days. 5 consecutive failures lock the username for 60 seconds.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "Session token; zk_session cookie set"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [],
+        "summary": "Log in with username/password",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Log out (invalidate the session)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Who the presented credentials are",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/setup": {
+      "post": {
+        "description": "Works exactly once, while no account exists; afterwards 409. Password must be at least 8 characters.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "Admin created and logged in; zk_session cookie set"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "security": [],
+        "summary": "First-run setup: create the first admin (once only)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/devices": {
       "get": {
+        "description": "Admin only. Persists every device found; audited.",
         "operationId": "scanDevices",
         "parameters": [
           {
@@ -446,6 +1297,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
           },
@@ -458,9 +1312,11 @@
         },
         "security": [
           {
-            "ApiKeyAuth": []
+            "BearerAuth": []
           },
-          {}
+          {
+            "ApiKeyAuth": []
+          }
         ],
         "summary": "Scan a range for answering terminals (max 4096 hosts)",
         "tags": [
@@ -470,6 +1326,7 @@
     },
     "/api/v1/devices/probe": {
       "post": {
+        "description": "Admin only. Persists the device and its employees; audited.",
         "operationId": "probeDevice",
         "requestBody": {
           "content": {
@@ -502,6 +1359,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
           },
@@ -514,13 +1374,289 @@
         },
         "security": [
           {
-            "ApiKeyAuth": []
+            "BearerAuth": []
           },
-          {}
+          {
+            "ApiKeyAuth": []
+          }
         ],
         "summary": "Probe one terminal: device info plus user list",
         "tags": [
           "devices"
+        ]
+      }
+    },
+    "/api/v1/stored/attendance": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Start date YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "End date YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this device IP",
+            "in": "query",
+            "name": "ip",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this on-device user id (PIN)",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size 1-5000 (default 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page offset (default 0)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredAttendanceResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Persisted attendance records, filtered and paged",
+        "tags": [
+          "stored"
+        ]
+      }
+    },
+    "/api/v1/stored/devices": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredDevicesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Devices persisted by earlier probes/scans",
+        "tags": [
+          "stored"
+        ]
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "List user accounts (admin)",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            },
+            "description": "Created account"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Create a user account (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/users/{id}": {
+      "delete": {
+        "description": "Cannot delete your own account or the last admin. Sessions cascade.",
+        "parameters": [
+          {
+            "description": "User id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Delete a user account (admin)",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -545,15 +1681,20 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
           }
         },
         "security": [
           {
-            "ApiKeyAuth": []
+            "BearerAuth": []
           },
-          {}
+          {
+            "ApiKeyAuth": []
+          }
         ],
         "summary": "Liveness and version",
         "tags": [
@@ -573,10 +1714,19 @@
       "name": "system"
     },
     {
+      "name": "auth"
+    },
+    {
       "name": "devices"
     },
     {
       "name": "attendance"
+    },
+    {
+      "name": "stored"
+    },
+    {
+      "name": "admin"
     }
   ]
 }
