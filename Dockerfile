@@ -65,11 +65,13 @@ COPY --from=builder /build/target/release/zk-api /usr/local/bin/zk-api
 USER zk
 WORKDIR /data
 
-ENV ZK_API_BIND=0.0.0.0:8787 \
-    ZK_DB_PATH=/data/zk-attendance.db
+ENV ZK_API_BIND=0.0.0.0:8787
 
-# SQLite database (users, sessions, devices, employees, attendance,
-# audit log) lives here — mount a named volume or bind mount.
+# WORKDIR is /data, so the default SQLite database
+# (./zk-attendance.db) and the setup-wizard config file
+# (./zk-attendance.toml) live on the volume. Set ZK_DATABASE_URL to
+# use PostgreSQL instead (see docker-compose.yml profile), or
+# ZK_DB_PATH to move the SQLite file.
 VOLUME ["/data"]
 EXPOSE 8787
 

@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::Connection;
 
-use super::Store;
+use super::sqlite::SqliteStore;
 use crate::error::{StoreError, StoreResult};
 use crate::migrations;
 
@@ -101,7 +101,7 @@ impl Drop for TempDbFile {
     }
 }
 
-impl Store {
+impl SqliteStore {
     /// Snapshot the whole database as standalone SQLite file bytes,
     /// via the online backup API (consistent even mid-write).
     pub fn backup_bytes(&self) -> StoreResult<Vec<u8>> {

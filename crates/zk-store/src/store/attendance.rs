@@ -3,13 +3,13 @@
 
 use rusqlite::params;
 
-use super::reports::like_pattern;
-use super::Store;
+use super::like_pattern;
+use super::sqlite::SqliteStore;
 use crate::error::StoreResult;
 use crate::model::{AttendanceFilter, AttendanceInsert, StoredAttendance};
 use crate::now_utc;
 
-impl Store {
+impl SqliteStore {
     /// Insert a batch of records in one transaction, skipping rows that
     /// already exist. Returns how many rows were actually inserted.
     pub fn insert_attendance(&self, records: &[AttendanceInsert]) -> StoreResult<usize> {

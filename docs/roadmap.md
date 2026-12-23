@@ -148,6 +148,10 @@ Crates:
       `install.sh` + `.desktop`; release workflow builds all three
       artifacts on tags — installer script not yet compiled/tested
       on a real Windows machine, first tagged CI run is its test)
+- [x] PostgreSQL as a selectable alternative to SQLite (setup-wizard
+      database step with connection test, config-file persistence,
+      env override, same schema/migrations; no automatic data
+      migration between backends yet)
 - [x] Backup/restore of the SQLite database (documented + endpoint:
       `GET /api/v1/admin/backup`,
       `POST /api/v1/admin/restore?confirm=true`, admin-only, plus

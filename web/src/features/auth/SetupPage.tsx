@@ -2,15 +2,20 @@ import { useState } from 'react';
 import { App, Button, Card, Descriptions, Form, Input, Progress, Result, Segmented, Space, Steps, Typography } from 'antd';
 import {
   ArrowLeftOutlined, ArrowRightOutlined, BulbOutlined, CheckCircleOutlined, ClockCircleFilled,
-  GlobalOutlined, LockOutlined, MoonOutlined, RocketOutlined, SunOutlined, UserAddOutlined, UserOutlined,
+  DatabaseOutlined, GlobalOutlined, LockOutlined, MoonOutlined, RocketOutlined, SunOutlined,
+  UserAddOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { ApiError } from '../../shared/api/http';
+import { backendLabel } from '../../shared/lib/database';
 import { useAuth } from './AuthContext';
+import DatabaseStep, { type DatabaseSelection } from './components/DatabaseStep';
+import { useSetupStatus } from './hooks';
 import { useI18n, type Lang, type ThemeMode } from '../../i18n';
 
 // First-run setup wizard, shown instead of login while no account
 // exists (GET /api/v1/auth/setup-status). Steps: welcome +
-// language/theme, create the first admin, done -> dashboard.
+// language/theme, choose database, create the first admin,
+// done -> dashboard.
 const LANG_OPTIONS: { value: Lang; label: string }[] = [
   { value: 'vi', label: 'Tiếng Việt' }, { value: 'en', label: 'English' },
   { value: 'zh-CN', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' },
@@ -31,6 +36,8 @@ export default function SetupPage() {
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [username, setUsername] = useState('');
+  const [database, setDatabase] = useState<DatabaseSelection | null>(null);
+  const setupStatus = useSetupStatus();
   const [form] = Form.useForm<{ username: string; password: string; confirm: string }>();
   const password = Form.useWatch('password', form) || '';
   const score = strength(password);
@@ -44,7 +51,7 @@ export default function SetupPage() {
       // the session token is already stored.
       await auth.setup(v.username.trim(), v.password, true);
       setUsername(v.username.trim());
-      setStep(2);
+      setStep(3);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         // Someone finished setup first (race): fall back to login.
@@ -65,6 +72,7 @@ export default function SetupPage() {
       </div>
       <Steps className="setup-steps" current={step} responsive={false} items={[
         { title: t('setupStepWelcome'), icon: <RocketOutlined /> },
+        { title: t('setupStepDatabase'), icon: <DatabaseOutlined /> },
         { title: t('setupStepAdmin'), icon: <UserAddOutlined /> },
         { title: t('setupStepDone'), icon: <CheckCircleOutlined /> },
       ]} />
@@ -93,7 +101,15 @@ export default function SetupPage() {
           </Button>
         </Space>
       </>}
-      {step === 1 && <Form form={form} layout="vertical" onFinish={(v) => void createAdmin(v)}>
+      {step === 1 && <DatabaseStep
+        database={setupStatus.data?.database}
+        statusLoading={setupStatus.isLoading}
+        statusError={setupStatus.isError}
+        onBack={() => setStep(0)}
+        onSelected={(selection) => { setDatabase(selection); setStep(2); }}
+        onAlreadySetup={() => void auth.refresh()}
+      />}
+      {step === 2 && <Form form={form} layout="vertical" onFinish={(v) => void createAdmin(v)}>
         <Typography.Title level={4}>{t('setup')}</Typography.Title>
         <Typography.Paragraph type="secondary">{t('setupHint')}</Typography.Paragraph>
         <Form.Item name="username" label={t('username')}
@@ -119,13 +135,13 @@ export default function SetupPage() {
           <Input.Password prefix={<LockOutlined />} autoComplete="new-password" size="large" />
         </Form.Item>
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-          <Button icon={<ArrowLeftOutlined />} onClick={() => setStep(0)}>{t('setupBack')}</Button>
+          <Button icon={<ArrowLeftOutlined />} onClick={() => setStep(1)}>{t('setupBack')}</Button>
           <Button type="primary" htmlType="submit" size="large" loading={busy} icon={<UserAddOutlined />}>
             {t('setup')}
           </Button>
         </Space>
       </Form>}
-      {step === 2 && <Result
+      {step === 3 && <Result
         status="success"
         title={t('setupDoneTitle')}
         subTitle={t('setupDoneHint')}
@@ -133,6 +149,9 @@ export default function SetupPage() {
           <Descriptions key="summary" bordered size="small" column={1} style={{ textAlign: 'left', marginBottom: 16 }}>
             <Descriptions.Item label={t('username')}>{username}</Descriptions.Item>
             <Descriptions.Item label={t('colPrivilege')}>{t('roleAdmin')}</Descriptions.Item>
+            {database && <Descriptions.Item label={t('databaseBackend')}>
+              {backendLabel(t, database.backend)}{database.describe ? ` — ${database.describe}` : ''}
+            </Descriptions.Item>}
             <Descriptions.Item label={t('language')}>{LANG_OPTIONS.find((l) => l.value === lang)?.label}</Descriptions.Item>
           </Descriptions>,
           <Button key="enter" type="primary" size="large" icon={<RocketOutlined />}

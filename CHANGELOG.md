@@ -7,6 +7,18 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- PostgreSQL as a selectable alternative to SQLite: the first-run
+  setup wizard gains a database step (SQLite default with optional
+  path, or PostgreSQL host/port/database/username/password with a
+  connection test), switches the live server without a restart, and
+  persists the choice to `zk-attendance.toml`. Environment
+  (`ZK_DATABASE_URL` / `ZK_DB_PATH`) overrides the wizard for
+  Docker/headless use. Same repository API, schema and migrations on
+  both backends; backup/restore endpoints return 501 on PostgreSQL
+  (use pg_dump), `GET /api/v1/admin/system` reports the backend,
+  docker-compose gains an optional `--profile postgres` service, and
+  CI runs the PostgreSQL integration tests against a service
+  container.
 - Web frontend refactored to a standard React architecture:
   feature folders, React Query for server state, typed
   `useReducer` state machines for auth/preferences/live feed,

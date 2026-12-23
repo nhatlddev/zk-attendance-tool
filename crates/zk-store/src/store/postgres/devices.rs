@@ -1,0 +1,281 @@
+//! Devices and employees (PostgreSQL). Mirrors the SQLite semantics:
+//! only status transitions enter the history, unknown fields never
+//! blank out stored values.
+
+use postgres::Row;
+
+use super::PgStore;
+use crate::error::StoreResult;
+use crate::model::{DeviceStatus, DeviceStatusEvent, DeviceUpsert, Employee, StoredDevice};
+use crate::now_utc;
+
+fn device_from_row(row: &Row) -> StoredDevice {
+    StoredDevice {
+        ip: row.get("ip"),
+        port: row.get::<_, i32>("port") as u16,
+        serial: row.get("serial"),
+        name: row.get("name"),
+        model: row.get("model"),
+        firmware: row.get("firmware"),
+        users_count: row.get::<_, Option<i32>>("users_count").map(|v| v as u32),
+        records_count: row.get::<_, Option<i32>>("records_count").map(|v| v as u32),
+        first_seen: row.get("first_seen"),
+        last_seen: row.get("last_seen"),
+        status: DeviceStatus::parse(&row.get::<_, String>("status")),
+        last_sync_at: row.get("last_sync_at"),
+        last_error: row.get("last_error"),
+    }
+}
+
+fn non_empty(value: &Option<String>) -> Option<&str> {
+    value.as_deref().filter(|text| !text.is_empty())
+}
+
+const DEVICE_COLUMNS: &str = "ip, port, serial, name, model, firmware, users_count, \
+    records_count, first_seen, last_seen, status, last_sync_at, last_error";
+
+impl PgStore {
+    pub fn upsert_device(&self, device: &DeviceUpsert) -> StoreResult<()> {
+        let mut client = self.client()?;
+        let mut tx = client.transaction()?;
+        let now = now_utc();
+        let previous: Option<String> = tx
+            .query_opt(
+                "SELECT status FROM devices WHERE ip = $1 AND port = $2 FOR UPDATE",
+                &[&device.ip, &i32::from(device.port)],
+            )?
+            .map(|row| row.get(0));
+        tx.execute(
+            "INSERT INTO devices (ip, port, serial, name, model, firmware, \
+                                  users_count, records_count, first_seen, last_seen, status) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, 'online') \
+             ON CONFLICT (ip, port) DO UPDATE SET \
+                serial = COALESCE(EXCLUDED.serial, devices.serial), \
+                name = COALESCE(EXCLUDED.name, devices.name), \
+                model = COALESCE(EXCLUDED.model, devices.model), \
+                firmware = COALESCE(EXCLUDED.firmware, devices.firmware), \
+                users_count = COALESCE(EXCLUDED.users_count, devices.users_count), \
+                records_count = COALESCE(EXCLUDED.records_count, devices.records_count), \
+                last_seen = EXCLUDED.last_seen, status = 'online', last_error = NULL",
+            &[
+                &device.ip,
+                &i32::from(device.port),
+                &non_empty(&device.serial),
+                &non_empty(&device.name),
+                &non_empty(&device.model),
+                &non_empty(&device.firmware),
+                &device.users_count.map(|v| v as i32),
+                &device.records_count.map(|v| v as i32),
+                &now,
+            ],
+        )?;
+        if previous.as_deref() != Some("online") {
+            tx.execute(
+                "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail) \
+                 VALUES ($1, $2, 'online', $3, 'device answered')",
+                &[&device.ip, &i32::from(device.port), &now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn ensure_device(&self, ip: &str, port: u16) -> StoreResult<()> {
+        let mut client = self.client()?;
+        client.execute(
+            "INSERT INTO devices (ip, port, first_seen, last_seen) VALUES ($1, $2, $3, $3) \
+             ON CONFLICT (ip, port) DO NOTHING",
+            &[&ip, &i32::from(port), &now_utc()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_device_status(
+        &self,
+        ip: &str,
+        port: u16,
+        status: DeviceStatus,
+        detail: &str,
+    ) -> StoreResult<bool> {
+        let mut client = self.client()?;
+        let mut tx = client.transaction()?;
+        let now = now_utc();
+        tx.execute(
+            "INSERT INTO devices (ip, port, first_seen, last_seen) VALUES ($1, $2, $3, $3) \
+             ON CONFLICT (ip, port) DO NOTHING",
+            &[&ip, &i32::from(port), &now],
+        )?;
+        let previous: String = tx
+            .query_one(
+                "SELECT status FROM devices WHERE ip = $1 AND port = $2 FOR UPDATE",
+                &[&ip, &i32::from(port)],
+            )?
+            .get(0);
+        let transitioned = previous != status.as_str();
+        match status {
+            DeviceStatus::Online => tx.execute(
+                "UPDATE devices SET status = 'online', last_seen = $3, last_error = NULL \
+                 WHERE ip = $1 AND port = $2",
+                &[&ip, &i32::from(port), &now],
+            )?,
+            DeviceStatus::Offline => tx.execute(
+                "UPDATE devices SET status = 'offline', last_error = $3 \
+                 WHERE ip = $1 AND port = $2",
+                &[&ip, &i32::from(port), &detail],
+            )?,
+            DeviceStatus::Unknown => tx.execute(
+                "UPDATE devices SET status = 'unknown' WHERE ip = $1 AND port = $2",
+                &[&ip, &i32::from(port)],
+            )?,
+        };
+        if transitioned {
+            tx.execute(
+                "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail) \
+                 VALUES ($1, $2, $3, $4, $5)",
+                &[&ip, &i32::from(port), &status.as_str(), &now, &detail],
+            )?;
+        }
+        tx.commit()?;
+        Ok(transitioned)
+    }
+
+    pub fn record_sync(&self, ip: &str, port: u16, error: Option<&str>) -> StoreResult<()> {
+        let mut client = self.client()?;
+        let mut tx = client.transaction()?;
+        let now = now_utc();
+        tx.execute(
+            "INSERT INTO devices (ip, port, first_seen, last_seen) VALUES ($1, $2, $3, $3) \
+             ON CONFLICT (ip, port) DO NOTHING",
+            &[&ip, &i32::from(port), &now],
+        )?;
+        let previous: String = tx
+            .query_one(
+                "SELECT status FROM devices WHERE ip = $1 AND port = $2 FOR UPDATE",
+                &[&ip, &i32::from(port)],
+            )?
+            .get(0);
+        let (status, detail) = match error {
+            None => ("online", "sync succeeded"),
+            Some(message) => ("offline", message),
+        };
+        if error.is_none() {
+            tx.execute(
+                "UPDATE devices SET status = 'online', last_seen = $3, last_sync_at = $3, \
+                        last_error = NULL WHERE ip = $1 AND port = $2",
+                &[&ip, &i32::from(port), &now],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE devices SET status = 'offline', last_sync_at = $3, last_error = $4 \
+                 WHERE ip = $1 AND port = $2",
+                &[&ip, &i32::from(port), &now, &detail],
+            )?;
+        }
+        if previous != status {
+            tx.execute(
+                "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail) \
+                 VALUES ($1, $2, $3, $4, $5)",
+                &[&ip, &i32::from(port), &status, &now, &detail],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn device_status_history(
+        &self,
+        ip: &str,
+        port: u16,
+        limit: u32,
+        offset: u32,
+    ) -> StoreResult<(Vec<DeviceStatusEvent>, i64)> {
+        let mut client = self.client()?;
+        let total: i64 = client
+            .query_one(
+                "SELECT COUNT(*) FROM device_status_events \
+                 WHERE device_ip = $1 AND device_port = $2",
+                &[&ip, &i32::from(port)],
+            )?
+            .get(0);
+        let events = client
+            .query(
+                "SELECT id, device_ip, device_port, status, ts, detail \
+                 FROM device_status_events \
+                 WHERE device_ip = $1 AND device_port = $2 \
+                 ORDER BY id DESC LIMIT $3 OFFSET $4",
+                &[&ip, &i32::from(port), &i64::from(limit), &i64::from(offset)],
+            )?
+            .iter()
+            .map(|row| DeviceStatusEvent {
+                id: row.get("id"),
+                device_ip: row.get("device_ip"),
+                device_port: row.get::<_, i32>("device_port") as u16,
+                status: DeviceStatus::parse(&row.get::<_, String>("status")),
+                ts: row.get("ts"),
+                detail: row.get("detail"),
+            })
+            .collect();
+        Ok((events, total))
+    }
+
+    pub fn list_devices(&self) -> StoreResult<Vec<StoredDevice>> {
+        let mut client = self.client()?;
+        Ok(client
+            .query(
+                &format!(
+                    "SELECT {DEVICE_COLUMNS} FROM devices \
+                     ORDER BY last_seen DESC, ip, port"
+                ),
+                &[],
+            )?
+            .iter()
+            .map(device_from_row)
+            .collect())
+    }
+
+    pub fn upsert_employees(
+        &self,
+        device_ip: &str,
+        device_port: u16,
+        employees: &[(String, String)],
+    ) -> StoreResult<usize> {
+        let mut client = self.client()?;
+        let mut tx = client.transaction()?;
+        let now = now_utc();
+        let stmt = tx.prepare(
+            "INSERT INTO employees (device_ip, device_port, user_id_on_device, name, updated_at) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (device_ip, device_port, user_id_on_device) DO UPDATE SET \
+                name = EXCLUDED.name, updated_at = EXCLUDED.updated_at",
+        )?;
+        for (user_id, name) in employees {
+            tx.execute(
+                &stmt,
+                &[&device_ip, &i32::from(device_port), &user_id, &name, &now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(employees.len())
+    }
+
+    pub fn list_employees(&self, device_ip: &str, device_port: u16) -> StoreResult<Vec<Employee>> {
+        let mut client = self.client()?;
+        Ok(client
+            .query(
+                "SELECT device_ip, device_port, user_id_on_device, name, privilege, updated_at \
+                 FROM employees WHERE device_ip = $1 AND device_port = $2 \
+                 ORDER BY user_id_on_device",
+                &[&device_ip, &i32::from(device_port)],
+            )?
+            .iter()
+            .map(|row| Employee {
+                device_ip: row.get("device_ip"),
+                device_port: row.get::<_, i32>("device_port") as u16,
+                user_id_on_device: row.get("user_id_on_device"),
+                name: row.get("name"),
+                privilege: i64::from(row.get::<_, i32>("privilege")),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+}

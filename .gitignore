@@ -5,3 +5,7 @@
 *.tmp
 
 web/node_modules
+
+# Setup-wizard config (contains the PostgreSQL password)
+zk-attendance.toml
+zk-attendance.db*

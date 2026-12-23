@@ -33,6 +33,9 @@ pub enum ApiError {
     BadGateway(String),
     /// The device operation exceeded its deadline (504).
     GatewayTimeout(String),
+    /// Not supported by the active configuration (501), e.g. file
+    /// backup/restore while running on PostgreSQL.
+    NotImplemented(String),
     /// Invalid configuration (environment variables); startup only.
     Config(String),
     /// Could not bind the listen socket; startup only.
@@ -73,6 +76,7 @@ impl ApiError {
             Self::Internal(_) | Self::Config(_) | Self::Bind { .. } => 500,
             Self::BadGateway(_) => 502,
             Self::GatewayTimeout(_) => 504,
+            Self::NotImplemented(_) => 501,
         }
     }
 
@@ -95,6 +99,7 @@ impl fmt::Display for ApiError {
             | Self::Internal(message)
             | Self::BadGateway(message)
             | Self::GatewayTimeout(message)
+            | Self::NotImplemented(message)
             | Self::Config(message) => f.write_str(message),
             Self::Unauthorized => {
                 f.write_str("missing or invalid credentials (session token or X-Api-Key)")
@@ -120,6 +125,7 @@ impl From<zk_store::StoreError> for ApiError {
         match err {
             zk_store::StoreError::Conflict(message) => Self::Conflict(message),
             zk_store::StoreError::Invalid(message) => Self::BadRequest(message),
+            zk_store::StoreError::Unsupported(message) => Self::NotImplemented(message),
             other => Self::Internal(other.to_string()),
         }
     }

@@ -6,6 +6,7 @@ import {
   downloadBackup,
   fetchApiKeys,
   fetchAuditLog,
+  fetchSystemInfo,
   fetchUsers,
   restoreBackup,
   revokeApiKey,
@@ -16,6 +17,7 @@ export const adminKeys = {
   users: () => [...adminKeys.all, 'users'] as const,
   apiKeys: () => [...adminKeys.all, 'api-keys'] as const,
   audit: (page: number) => [...adminKeys.all, 'audit', page] as const,
+  system: () => [...adminKeys.all, 'system'] as const,
 };
 
 export const useUsers = () => useQuery({ queryKey: adminKeys.users(), queryFn: fetchUsers });
@@ -45,5 +47,8 @@ export const useCreateUser = () => useAdminMutation(createUser, adminKeys.users(
 export const useDeleteUser = () => useAdminMutation(deleteUser, adminKeys.users());
 export const useCreateApiKey = () => useAdminMutation(createApiKey, adminKeys.apiKeys());
 export const useRevokeApiKey = () => useAdminMutation(revokeApiKey, adminKeys.apiKeys());
+export const useSystemInfo = () =>
+  useQuery({ queryKey: adminKeys.system(), queryFn: fetchSystemInfo, retry: false });
+
 export const useDownloadBackup = () => useMutation({ mutationFn: downloadBackup });
 export const useRestoreBackup = () => useMutation({ mutationFn: restoreBackup });

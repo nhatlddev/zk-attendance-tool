@@ -29,8 +29,8 @@ use super::query::{param, parse_query};
 use super::response::Response;
 use super::router::AppState;
 use crate::application::dto::{
-    CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, ProbeRequest, SetupStatusResponse,
-    StatusResponse, SyncRequest,
+    CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, DatabaseChoiceRequest,
+    ProbeRequest, StatusResponse, SyncRequest,
 };
 use crate::application::Principal;
 use crate::error::ApiError;
@@ -127,9 +127,64 @@ pub async fn setup_status(State(state): State<AppState>, method: Method) -> Resp
     render(
         async {
             require_method(&method, "GET")?;
-            Ok(Response::ok(SetupStatusResponse {
-                needs_setup: state.auth.needs_setup()?,
-            }))
+            Ok(Response::ok(state.setup.status()?))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/setup/database/test` — wizard connection test.
+/// Public only while setup is incomplete; the service locks it
+/// afterwards (and when the environment forces the database).
+pub async fn setup_database_test(
+    State(state): State<AppState>,
+    method: Method,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            require_method(&method, "POST")?;
+            let request: DatabaseChoiceRequest = parse_body(&body)?;
+            let setup = Arc::clone(&state.setup);
+            let result = blocking(move || setup.test_database(&request)).await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/setup/database` — wizard database selection:
+/// switches the live store and persists the choice to the config
+/// file. Locked once an account exists (see application::setup).
+pub async fn setup_database(
+    State(state): State<AppState>,
+    method: Method,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            require_method(&method, "POST")?;
+            let request: DatabaseChoiceRequest = parse_body(&body)?;
+            let setup = Arc::clone(&state.setup);
+            let result = blocking(move || setup.select_database(&request)).await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/admin/system` — backend kind/source + versions for
+/// the dashboard Admin panel (admin only, no credentials).
+pub async fn system_info(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    render(
+        async {
+            authenticate_admin(&state, &headers)?;
+            require_method(&method, "GET")?;
+            Ok(Response::ok(state.setup.system_info()?))
         }
         .await,
     )
