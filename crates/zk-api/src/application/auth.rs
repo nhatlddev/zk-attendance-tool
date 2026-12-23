@@ -149,6 +149,15 @@ impl AuthService {
         Ok(self.store.user_count()? > 0)
     }
 
+    /// Whether first-run setup is still needed (zero accounts). This
+    /// stays `true` in legacy-token-only deployments (`ZK_API_TOKEN`
+    /// set, no accounts): the token closes anonymous access, but
+    /// creating a real admin account via the wizard is still the
+    /// recommended first step, and `setup` remains available once.
+    pub fn needs_setup(&self) -> Result<bool, ApiError> {
+        Ok(!self.has_users()?)
+    }
+
     /// Create the bootstrap admin from `ZK_ADMIN_*` when the users
     /// table is empty. Returns whether an account was created.
     pub fn bootstrap_admin(&self, username: &str, password: &str) -> Result<bool, ApiError> {

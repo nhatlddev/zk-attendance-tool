@@ -28,3 +28,19 @@ body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neu
 .login-brand .brand-mark { width:56px; height:56px; font-size:30px; border-radius:16px; margin-bottom:12px; }
 .card-title-icon { margin-inline-end:8px; color:#1668dc; }
 @media (max-width:768px){ .header-lang-label,.header-user-name,.header-title{display:none;} .app-content{padding:14px;} }
+
+/* Fixed shell: sider + header stay put, only content scrolls. */
+html, body, #root { height: 100%; }
+body { overflow: hidden; }
+.app-shell { height: 100dvh; overflow: hidden; }
+.app-sider { height: 100dvh; position: sticky; top: 0; flex: none; }
+.app-sider .ant-layout-sider-children { display: flex; flex-direction: column; height: 100%; }
+.app-sider .brand { flex: none; }
+.app-sider .ant-menu { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.app-main { height: 100dvh; min-width: 0; display: flex; flex-direction: column; }
+.app-header { position: sticky; top: 0; z-index: 10; flex: none; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+.app-content { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.docs-anchor { top: 24px; }
+.login-wrap { height: 100dvh; min-height: 0; overflow-y: auto; }
+.setup-card { width: min(680px, 100%); }
+.setup-steps { margin-bottom: 28px; }

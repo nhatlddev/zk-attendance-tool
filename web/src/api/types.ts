@@ -1,5 +1,6 @@
 export type Role = 'admin' | 'viewer';
 export interface Account { id: number; username: string; role: Role; created_at: string; disabled: boolean }
+export interface SetupStatusResponse { needs_setup: boolean }
 export interface LoginResponse { token: string; user: Account }
 export interface MeResponse { actor: string; role: Role; user: Account | null }
 export interface StoredDevice { ip: string; port: number; name: string | null; model: string | null; serial: string | null; firmware: string | null; users_count: number | null; records_count: number | null; status: string; first_seen: string; last_seen: string; last_sync_at: string | null; last_error: string | null }

@@ -849,6 +849,18 @@
         },
         "type": "object"
       },
+      "SetupStatusResponse": {
+        "properties": {
+          "needs_setup": {
+            "description": "True while no account exists yet",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "needs_setup"
+        ],
+        "type": "object"
+      },
       "StatusResponse": {
         "properties": {
           "status": {
@@ -1679,6 +1691,32 @@
           }
         ],
         "summary": "Who the presented credentials are",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/setup-status": {
+      "get": {
+        "description": "Public. needs_setup is true while no account exists (including legacy-token-only deployments, where creating a real admin is still recommended); the dashboard shows its first-run setup wizard instead of the login form.",
+        "operationId": "setupStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatusResponse"
+                }
+              }
+            },
+            "description": "Whether first-run setup is still needed"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [],
+        "summary": "Whether first-run setup is still needed",
         "tags": [
           "auth"
         ]

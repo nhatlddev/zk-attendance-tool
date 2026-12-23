@@ -222,9 +222,11 @@ accounts exist.
 `GET /` serves the embedded dashboard SPA: React + TypeScript +
 Ant Design (source in `web/`, split into api/auth/i18n/components/
 pages; Vite build output committed under `crates/zk-api/assets/web`
-and embedded by `build.rs`, hashed assets served at `/assets/*`
-with immutable caching, SPA fallback for client routes). Login/
-first-admin setup, overview, devices, live trace, attendance
+and embedded by `build.rs`, stable-named assets served at
+`/assets/*` with ETag revalidation, SPA fallback for client
+routes). A first-run setup wizard (driven by the public
+`GET /api/v1/auth/setup-status`) creates the first admin; then
+login, overview, devices, live trace, attendance
 explorer + monthly summary, Excel/CSV export, employees and admin
 screens, in the same 4 languages (i18n parity via
 `web/scripts/check-i18n.mjs`).
