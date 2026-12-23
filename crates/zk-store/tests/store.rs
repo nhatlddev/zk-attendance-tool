@@ -1,6 +1,8 @@
 //! Integration tests for the store repository API (in-memory + file DB).
 
-use zk_store::{AttendanceFilter, AttendanceInsert, DeviceUpsert, Role, Store, StoreError};
+use zk_store::{
+    AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, Role, Store, StoreError,
+};
 
 fn record(user: &str, timestamp: &str, punch: u8) -> AttendanceInsert {
     AttendanceInsert {
@@ -253,4 +255,81 @@ fn audit_log_appends_and_pages() {
     assert_eq!(page[0].action, "probe");
     let (page, _) = store.list_audit(10, 1).unwrap();
     assert_eq!(page[0].action, "login");
+}
+
+#[test]
+fn device_status_transitions_and_sync_state() {
+    let store = Store::open_in_memory().unwrap();
+    // Unknown -> offline is a transition; repeating it is not.
+    assert!(store
+        .set_device_status("192.168.1.201", 4370, DeviceStatus::Offline, "timeout")
+        .unwrap());
+    assert!(!store
+        .set_device_status(
+            "192.168.1.201",
+            4370,
+            DeviceStatus::Offline,
+            "timeout again"
+        )
+        .unwrap());
+    let device = &store.list_devices().unwrap()[0];
+    assert_eq!(device.status, DeviceStatus::Offline);
+    assert_eq!(device.last_error.as_deref(), Some("timeout again"));
+
+    // A successful sync flips it online, stamps last_sync_at, clears error.
+    store.record_sync("192.168.1.201", 4370, None).unwrap();
+    let device = &store.list_devices().unwrap()[0];
+    assert_eq!(device.status, DeviceStatus::Online);
+    assert!(device.last_sync_at.is_some());
+    assert!(device.last_error.is_none());
+
+    // Failed sync goes offline again; history has 3 transitions.
+    store
+        .record_sync("192.168.1.201", 4370, Some("connection refused"))
+        .unwrap();
+    let (history, total) = store
+        .device_status_history("192.168.1.201", 4370, 10, 0)
+        .unwrap();
+    assert_eq!(total, 3);
+    assert_eq!(history[0].status, DeviceStatus::Offline);
+    assert_eq!(history[0].detail, "connection refused");
+    assert_eq!(history[2].status, DeviceStatus::Offline);
+}
+
+#[test]
+fn migration_v1_database_upgrades_to_v2() {
+    // Craft a v1 database (pre-status schema) and open it with Store.
+    let path = std::env::temp_dir().join(format!("zk-store-v1-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE devices (ip TEXT NOT NULL, port INTEGER NOT NULL, serial TEXT,
+                name TEXT, model TEXT, firmware TEXT, users_count INTEGER,
+                records_count INTEGER, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+                PRIMARY KEY (ip, port));
+             INSERT INTO devices VALUES ('192.168.1.201', 4370, 'S1', 'Gate', NULL, NULL,
+                NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    // v1 schema lacks the other tables, so only check the devices side
+    // via a fresh open after creating the rest is not possible; instead
+    // verify migrate() directly upgrades devices and bumps the version.
+    {
+        let mut conn = rusqlite::Connection::open(&path).unwrap();
+        // Apply only the v2 step by pretending v1 tables exist: migrate
+        // runs v2 because user_version = 1.
+        zk_store::migrations::migrate(&mut conn).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        let status: String = conn
+            .query_row("SELECT status FROM devices", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(status, "unknown");
+    }
+    let _ = std::fs::remove_file(&path);
 }

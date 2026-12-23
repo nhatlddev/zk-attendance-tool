@@ -38,7 +38,7 @@ use std::sync::Arc;
 use zk_core::model::Settings;
 use zk_store::Store;
 
-pub use application::{AuthService, DeviceService};
+pub use application::{AuthService, DeviceService, LiveHub, SyncService, WebhookNotifier};
 pub use config::ApiConfig;
 pub use error::ApiError;
 pub use http::{build_router, AppState};
@@ -73,10 +73,17 @@ pub fn run(config: ApiConfig) -> Result<(), ApiError> {
         range: config.default_range.clone(),
         ..Settings::default()
     };
-    let devices = Arc::new(DeviceService::new(
+    if config.webhook.is_some() {
+        println!("zk-api: punch webhooks enabled");
+    }
+    let devices = Arc::new(DeviceService::with_options(
         Arc::new(ZkCoreGateway::new(settings)),
         store,
         config.default_range.clone(),
+        application::service::DeviceServiceOptions {
+            sync_interval_secs: config.sync_interval_secs,
+            webhook: config.webhook.clone(),
+        },
     ));
     let state = AppState {
         devices,

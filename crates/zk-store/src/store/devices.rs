@@ -4,7 +4,7 @@ use rusqlite::{params, Row};
 
 use super::Store;
 use crate::error::StoreResult;
-use crate::model::{DeviceUpsert, Employee, StoredDevice};
+use crate::model::{DeviceStatus, DeviceStatusEvent, DeviceUpsert, Employee, StoredDevice};
 use crate::now_utc;
 
 fn device_from_row(row: &Row<'_>) -> rusqlite::Result<StoredDevice> {
@@ -21,6 +21,9 @@ fn device_from_row(row: &Row<'_>) -> rusqlite::Result<StoredDevice> {
             .map(|v| v as u32),
         first_seen: row.get("first_seen")?,
         last_seen: row.get("last_seen")?,
+        status: DeviceStatus::parse(&row.get::<_, String>("status")?),
+        last_sync_at: row.get("last_sync_at")?,
+        last_error: row.get("last_error")?,
     })
 }
 
@@ -35,12 +38,20 @@ impl Store {
     /// earliest sighting, `last_seen` moves to now, and unknown fields
     /// (`None`/empty) keep their stored values.
     pub fn upsert_device(&self, device: &DeviceUpsert) -> StoreResult<()> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         let now = now_utc();
-        conn.execute(
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT status FROM devices WHERE ip = ?1 AND port = ?2",
+                params![device.ip, i64::from(device.port)],
+                |row| row.get(0),
+            )
+            .ok();
+        tx.execute(
             "INSERT INTO devices (ip, port, serial, name, model, firmware, \
-                                  users_count, records_count, first_seen, last_seen) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9) \
+                                  users_count, records_count, first_seen, last_seen, status) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, 'online') \
              ON CONFLICT(ip, port) DO UPDATE SET \
                 serial = COALESCE(excluded.serial, devices.serial), \
                 name = COALESCE(excluded.name, devices.name), \
@@ -48,7 +59,7 @@ impl Store {
                 firmware = COALESCE(excluded.firmware, devices.firmware), \
                 users_count = COALESCE(excluded.users_count, devices.users_count), \
                 records_count = COALESCE(excluded.records_count, devices.records_count), \
-                last_seen = excluded.last_seen",
+                last_seen = excluded.last_seen, status = 'online', last_error = NULL",
             params![
                 device.ip,
                 i64::from(device.port),
@@ -61,7 +72,155 @@ impl Store {
                 now,
             ],
         )?;
+        if previous.as_deref() != Some("online") {
+            tx.execute(
+                "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail) \
+                 VALUES (?1, ?2, 'online', ?3, 'device answered')",
+                params![device.ip, i64::from(device.port), now],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Make sure a device row exists (status `unknown`) so status/sync
+    /// state can attach to devices that have never answered yet.
+    pub fn ensure_device(&self, ip: &str, port: u16) -> StoreResult<()> {
+        let conn = self.lock()?;
+        let now = now_utc();
+        conn.execute(
+            "INSERT OR IGNORE INTO devices (ip, port, first_seen, last_seen) VALUES (?1, ?2, ?3, ?3)",
+            params![ip, i64::from(port), now],
+        )?;
+        Ok(())
+    }
+
+    /// Record a reachability observation. Only actual transitions are
+    /// appended to the status history. Returns whether it transitioned.
+    pub fn set_device_status(
+        &self,
+        ip: &str,
+        port: u16,
+        status: DeviceStatus,
+        detail: &str,
+    ) -> StoreResult<bool> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let now = now_utc();
+        tx.execute(
+            "INSERT OR IGNORE INTO devices (ip, port, first_seen, last_seen) VALUES (?1, ?2, ?3, ?3)",
+            params![ip, i64::from(port), now],
+        )?;
+        let previous: String = tx.query_row(
+            "SELECT status FROM devices WHERE ip = ?1 AND port = ?2",
+            params![ip, i64::from(port)],
+            |row| row.get(0),
+        )?;
+        let transitioned = previous != status.as_str();
+        match status {
+            DeviceStatus::Online => tx.execute(
+                "UPDATE devices SET status = 'online', last_seen = ?3, last_error = NULL \
+                 WHERE ip = ?1 AND port = ?2",
+                params![ip, i64::from(port), now],
+            )?,
+            DeviceStatus::Offline => tx.execute(
+                "UPDATE devices SET status = 'offline', last_error = ?3 \
+                 WHERE ip = ?1 AND port = ?2",
+                params![ip, i64::from(port), detail],
+            )?,
+            DeviceStatus::Unknown => tx.execute(
+                "UPDATE devices SET status = 'unknown' WHERE ip = ?1 AND port = ?2",
+                params![ip, i64::from(port)],
+            )?,
+        };
+        if transitioned {
+            tx.execute(
+                "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![ip, i64::from(port), status.as_str(), now, detail],
+            )?;
+        }
+        tx.commit()?;
+        Ok(transitioned)
+    }
+
+    /// Stamp a sync attempt: `last_sync_at` always moves; success marks
+    /// the device online and clears `last_error`, failure marks it
+    /// offline with the error recorded.
+    pub fn record_sync(&self, ip: &str, port: u16, error: Option<&str>) -> StoreResult<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let now = now_utc();
+        tx.execute(
+            "INSERT OR IGNORE INTO devices (ip, port, first_seen, last_seen) VALUES (?1, ?2, ?3, ?3)",
+            params![ip, i64::from(port), now],
+        )?;
+        let previous: String = tx.query_row(
+            "SELECT status FROM devices WHERE ip = ?1 AND port = ?2",
+            params![ip, i64::from(port)],
+            |row| row.get(0),
+        )?;
+        let (status, detail) = match error {
+            None => ("online", "sync succeeded"),
+            Some(message) => ("offline", message),
+        };
+        if error.is_none() {
+            tx.execute(
+                "UPDATE devices SET status = 'online', last_seen = ?3, last_sync_at = ?3, \
+                        last_error = NULL WHERE ip = ?1 AND port = ?2",
+                params![ip, i64::from(port), now],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE devices SET status = 'offline', last_sync_at = ?3, last_error = ?4 \
+                 WHERE ip = ?1 AND port = ?2",
+                params![ip, i64::from(port), now, detail],
+            )?;
+        }
+        if previous != status {
+            tx.execute(
+                "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![ip, i64::from(port), status, now, detail],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Status-transition history of one device, newest first.
+    /// Returns `(page, total)`.
+    pub fn device_status_history(
+        &self,
+        ip: &str,
+        port: u16,
+        limit: u32,
+        offset: u32,
+    ) -> StoreResult<(Vec<DeviceStatusEvent>, i64)> {
+        let conn = self.lock()?;
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM device_status_events WHERE device_ip = ?1 AND device_port = ?2",
+            params![ip, i64::from(port)],
+            |row| row.get(0),
+        )?;
+        let mut stmt = conn.prepare(
+            "SELECT id, device_ip, device_port, status, ts, detail FROM device_status_events \
+             WHERE device_ip = ?1 AND device_port = ?2 ORDER BY id DESC LIMIT ?3 OFFSET ?4",
+        )?;
+        let rows = stmt.query_map(
+            params![ip, i64::from(port), i64::from(limit), i64::from(offset)],
+            |row| {
+                Ok(DeviceStatusEvent {
+                    id: row.get("id")?,
+                    device_ip: row.get("device_ip")?,
+                    device_port: row.get::<_, i64>("device_port")? as u16,
+                    status: DeviceStatus::parse(&row.get::<_, String>("status")?),
+                    ts: row.get("ts")?,
+                    detail: row.get("detail")?,
+                })
+            },
+        )?;
+        Ok((rows.collect::<Result<Vec<_>, _>>()?, total))
     }
 
     /// Every device ever seen, most recently seen first.
@@ -69,7 +228,7 @@ impl Store {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT ip, port, serial, name, model, firmware, users_count, \
-                    records_count, first_seen, last_seen \
+                    records_count, first_seen, last_seen, status, last_sync_at, last_error \
              FROM devices ORDER BY last_seen DESC, ip, port",
         )?;
         let rows = stmt.query_map([], device_from_row)?;

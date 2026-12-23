@@ -7,6 +7,14 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Phase 2 realtime trace and sync: `GET /api/v1/live` Server-Sent
+  Events (shared per-device capture, viewer-readable), live punches
+  persisted deduplicated, scheduled (`ZK_SYNC_INTERVAL_SECS`) and
+  manual (`POST /api/v1/devices/sync`) sync of the last 7 days,
+  device online/offline status + transition history (schema v2),
+  and optional signed punch webhooks (`ZK_WEBHOOK_URL` /
+  `ZK_WEBHOOK_SECRET`, HMAC-SHA256). Live trace panel on the docs
+  page (4 languages).
 - Open-source foundation: `CONTRIBUTING.md`, `SECURITY.md`,
   `CODE_OF_CONDUCT.md`, issue/PR templates, release workflow
   (Windows/Linux binaries on version tags).

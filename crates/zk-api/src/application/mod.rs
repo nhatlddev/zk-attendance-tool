@@ -8,7 +8,13 @@
 
 pub mod auth;
 pub mod dto;
+pub mod live;
 pub mod service;
+pub mod sync;
+pub mod webhook;
 
 pub use auth::{AuthService, Credentials, Principal, PrincipalKind};
+pub use live::{LiveHub, LiveStreamEvent};
 pub use service::{DeviceService, MAX_SCAN_HOSTS};
+pub use sync::{SyncDeviceResult, SyncResponse, SyncService, SyncStatusResponse};
+pub use webhook::{WebhookConfig, WebhookNotifier};

@@ -7,7 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 use zk_core::model::{AttendanceRecord, DeviceInfo};
-use zk_store::{ApiKeyRecord, AuditEntry, Role, StoredAttendance, StoredDevice, User};
+use zk_store::{
+    ApiKeyRecord, AuditEntry, DeviceStatusEvent, Role, StoredAttendance, StoredDevice, User,
+};
 
 /// `GET /health` response.
 #[derive(Debug, Serialize)]
@@ -201,4 +203,24 @@ pub struct AuditLogResponse {
     pub total: i64,
     pub count: usize,
     pub entries: Vec<AuditEntry>,
+}
+
+/// `POST /api/v1/devices/sync` body; both fields optional (omit `ip`
+/// to sync every known device).
+#[derive(Debug, Default, Deserialize)]
+pub struct SyncRequest {
+    pub ip: Option<String>,
+    pub port: Option<u16>,
+}
+
+/// `GET /api/v1/stored/devices/{ip}/status-history` response.
+#[derive(Debug, Serialize)]
+pub struct StatusHistoryResponse {
+    pub device: String,
+    pub port: u16,
+    pub total: i64,
+    pub count: usize,
+    pub limit: u32,
+    pub offset: u32,
+    pub events: Vec<DeviceStatusEvent>,
 }

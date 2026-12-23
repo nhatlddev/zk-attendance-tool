@@ -11,11 +11,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use zk_core::event::{TaskKind, WorkerEvent};
-use zk_core::model::{DeviceInfo, Settings};
+use zk_core::model::{DeviceInfo, LiveState, LogLevel, Settings};
 use zk_core::scan::{self, ScanConfig};
 use zk_core::session::{self, DeviceConfig};
 
-use crate::ports::{AttendanceOutcome, DeviceGateway, GatewayError, ProbeOutcome, ScanOutcome};
+use crate::ports::{
+    AttendanceOutcome, DeviceGateway, GatewayError, LiveEvent, LiveSubscription, ProbeOutcome,
+    ScanOutcome,
+};
 
 /// Gateway backed by real `zk-core` device sessions.
 #[derive(Debug)]
@@ -190,5 +193,48 @@ impl DeviceGateway for ZkCoreGateway {
             Some(message) => Err(GatewayError::Device(message)),
             None => Ok(AttendanceOutcome { records, truncated }),
         }
+    }
+
+    fn live(&self, ip: &str, port: u16) -> LiveSubscription {
+        let (worker_tx, worker_rx) = mpsc::channel::<WorkerEvent>();
+        let (tx, rx) = mpsc::channel::<LiveEvent>();
+        let stop = Arc::new(AtomicBool::new(false));
+        session::spawn_live(
+            self.device_config(ip, port),
+            worker_tx,
+            Arc::clone(&stop),
+            self.settings.poll_interval(),
+            true,  // reconnect with back-off inside zk-core
+            false, // no history preload: sync covers backfill
+            0,
+        );
+        // Bridge zk-core worker events onto the port's LiveEvent shape.
+        std::thread::spawn(move || {
+            while let Ok(event) = worker_rx.recv() {
+                let mapped = match event {
+                    WorkerEvent::LiveState { state, detail, .. } => Some(LiveEvent::State {
+                        state: match state {
+                            LiveState::Connecting => "connecting",
+                            LiveState::Active => "active",
+                            LiveState::Reconnecting => "reconnecting",
+                            LiveState::Stopped => "stopped",
+                        }
+                        .to_string(),
+                        detail,
+                    }),
+                    WorkerEvent::Punch(record) => Some(LiveEvent::Punch(record)),
+                    WorkerEvent::Log(entry) if entry.level == LogLevel::Error => {
+                        Some(LiveEvent::Error(entry.detail))
+                    }
+                    _ => None,
+                };
+                if let Some(event) = mapped {
+                    if tx.send(event).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        LiveSubscription::new(rx, stop)
     }
 }
