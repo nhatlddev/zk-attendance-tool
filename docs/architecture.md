@@ -235,13 +235,14 @@ application boundary.
 - **Store tests** (`crates/zk-store/tests/store.rs`): CRUD,
   uniqueness conflicts, session cascade, device upsert semantics,
   attendance dedup/filter/paging, migration idempotence on a file DB.
-- **CI** (`.github/workflows/ci.yml`): fmt/clippy/test for the API
-  crates; `zk-app` is excluded (GUI system dependencies) until the
-  whole workspace is rustfmt/clippy-clean.
+- **CI** (`.github/workflows/ci.yml`): fmt/clippy for `zk-api` and
+  `zk-store`, clippy for `zk-core`, tests for the three non-GUI
+  crates. The whole workspace (incl. `zk-app`) is rustfmt- and
+  clippy-clean; `zk-app` stays out of CI only because of GUI system
+  dependencies on the runner.
 - Workspace lints (`[workspace.lints]`): `unsafe_code = "forbid"` and
-  `clippy::all = "deny"`, opted into by `zk-api` and `zk-store`.
-  `zk-core`/`zk-app` carry an intentionally empty `[lints]` section
-  (with a comment) until they are clippy-clean.
+  `clippy::all = "deny"`, inherited by every crate
+  (`[lints] workspace = true`).
 
 ## Future path
 

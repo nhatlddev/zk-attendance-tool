@@ -67,7 +67,11 @@ pub(crate) fn read_info(
     };
     info.name = zk.get_device_name().unwrap_or_default().trim().to_string();
     info.serial = zk.get_serialnumber().unwrap_or_default().trim().to_string();
-    info.firmware = zk.get_firmware_version().unwrap_or_default().trim().to_string();
+    info.firmware = zk
+        .get_firmware_version()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     info.platform = zk.get_platform().unwrap_or_default().trim().to_string();
     info.mac = zk.get_mac().unwrap_or_default().trim().to_string();
     info.device_time = zk
@@ -236,7 +240,7 @@ pub fn read_history(
 
     let mut attendance = zk.get_attendance()?;
     let total = attendance.len();
-    attendance.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    attendance.sort_by_key(|a| a.timestamp);
     let mut truncated = false;
     if max_records > 0 && total > max_records {
         attendance.drain(..total - max_records);

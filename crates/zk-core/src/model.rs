@@ -14,12 +14,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Language; 4] = [
-        Language::Vi,
-        Language::En,
-        Language::ZhCn,
-        Language::ZhTw,
-    ];
+    pub const ALL: [Language; 4] = [Language::Vi, Language::En, Language::ZhCn, Language::ZhTw];
 
     /// Language code (used for file names / logs).
     pub fn code(self) -> &'static str {

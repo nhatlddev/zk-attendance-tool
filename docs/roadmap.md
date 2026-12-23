@@ -77,11 +77,11 @@ Crates:
 - [x] Public repository with CI (fmt, clippy, tests)
 - [x] Architecture documentation (`docs/architecture.md`)
 - [x] This roadmap
-- [ ] `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`
-- [ ] Issue/PR templates
-- [ ] Release workflow: tagged builds for Windows/Linux
-- [ ] README screenshots and install guide
-- [ ] `cargo fmt`/clippy clean across the whole workspace (incl. GUI)
+- [x] `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`
+- [x] Issue/PR templates
+- [x] Release workflow: tagged builds for Windows/Linux (`.github/workflows/release.yml`)
+- [x] README install guide (release download + build from source); screenshots pending a real-device session
+- [x] `cargo fmt`/clippy clean across the whole workspace (incl. GUI); workspace lints inherited by every crate
 
 ### Phase 1 — Real server: auth, persistence, audit ✅ (this PR)
 
@@ -153,8 +153,8 @@ Issues and PRs are welcome. Please keep the layering rules in
 in-memory store patterns already exist), and run:
 
 ```bash
-cargo fmt -p zk-api -p zk-store -- --check
-cargo clippy -p zk-api -p zk-store --all-targets
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets
 cargo test -p zk-api -p zk-core -p zk-store
 ```
 

@@ -201,8 +201,7 @@ pub fn show(app: &mut AppState, ui: &mut egui::Ui) {
         }
 
         if app.scan_total > 0 {
-            let fraction =
-                (app.scan_checked as f32 / app.scan_total.max(1) as f32).clamp(0.0, 1.0);
+            let fraction = (app.scan_checked as f32 / app.scan_total.max(1) as f32).clamp(0.0, 1.0);
             ui.add(
                 egui::ProgressBar::new(fraction)
                     .desired_width(150.0)

@@ -157,10 +157,7 @@ fn detail(app: &mut AppState, ui: &mut egui::Ui) {
     ];
 
     egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.label(
-            egui::RichText::new(i18n::fmt(s.detail_title, &info.ip))
-                .strong(),
-        );
+        ui.label(egui::RichText::new(i18n::fmt(s.detail_title, &info.ip)).strong());
         egui::Grid::new("chi_tiet_thiet_bi")
             .num_columns(2)
             .spacing([14.0, 4.0])

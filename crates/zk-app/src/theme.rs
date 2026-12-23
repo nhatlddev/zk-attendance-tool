@@ -15,11 +15,23 @@ pub fn apply(ctx: &egui::Context, theme: ThemeMode, ui_scale: f32) {
     for kind in [egui::Theme::Dark, egui::Theme::Light] {
         ctx.style_mut_of(kind, |style| {
             style.text_styles = [
-                (TextStyle::Heading, FontId::new(23.0, FontFamily::Proportional)),
+                (
+                    TextStyle::Heading,
+                    FontId::new(23.0, FontFamily::Proportional),
+                ),
                 (TextStyle::Body, FontId::new(16.0, FontFamily::Proportional)),
-                (TextStyle::Button, FontId::new(15.5, FontFamily::Proportional)),
-                (TextStyle::Small, FontId::new(13.5, FontFamily::Proportional)),
-                (TextStyle::Monospace, FontId::new(15.0, FontFamily::Monospace)),
+                (
+                    TextStyle::Button,
+                    FontId::new(15.5, FontFamily::Proportional),
+                ),
+                (
+                    TextStyle::Small,
+                    FontId::new(13.5, FontFamily::Proportional),
+                ),
+                (
+                    TextStyle::Monospace,
+                    FontId::new(15.0, FontFamily::Monospace),
+                ),
             ]
             .into();
             style.spacing.item_spacing = egui::vec2(8.0, 7.0);

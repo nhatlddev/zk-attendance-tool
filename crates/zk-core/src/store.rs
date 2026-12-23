@@ -203,7 +203,9 @@ mod tests {
             source,
             fetched_at: &record.fetched_at,
         }];
-        let header = ["Device", "Code", "Name", "Time", "Punch", "Verify", "Source", "Fetched"];
+        let header = [
+            "Device", "Code", "Name", "Time", "Punch", "Verify", "Source", "Fetched",
+        ];
         export_records_csv(&path, &header, &rows).expect("export");
 
         let bytes = fs::read(&path).expect("read");

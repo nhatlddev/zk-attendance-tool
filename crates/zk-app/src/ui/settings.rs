@@ -145,10 +145,7 @@ pub fn show(app: &mut AppState, ui: &mut egui::Ui) {
 
             // --- Data ---
             ui.label(egui::RichText::new(s.sec_storage).strong().size(17.0));
-            ui.label(i18n::fmt(
-                s.data_dir,
-                &app.data_dir.display().to_string(),
-            ));
+            ui.label(i18n::fmt(s.data_dir, &app.data_dir.display().to_string()));
             ui.horizontal_wrapped(|ui| {
                 if ui.button(s.btn_open_dir).clicked() {
                     app.open_data_dir();

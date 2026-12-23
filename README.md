@@ -1,8 +1,54 @@
 # ZK Attendance Tool
 
+[![CI](https://github.com/nhatlddev/zk-attendance-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/nhatlddev/zk-attendance-tool/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-%E2%89%A51.85-orange.svg)](https://www.rust-lang.org/)
+
 An open-source, self-hosted attendance platform for ZKTeco terminals over LAN (TCP/UDP port 4370): a cross-platform desktop app (Rust + egui/eframe) plus an HTTP API server (`zk-api`, axum + SQLite) with login, roles, API keys, persistent attendance data and an audit log — one binary, no cloud, no external database.
 
 See [docs/roadmap.md](docs/roadmap.md) for the vision and phased plan, and [docs/architecture.md](docs/architecture.md) for the crate/layer map.
+
+## Install
+
+### Download a release (recommended)
+
+Grab the latest archive from
+[GitHub Releases](https://github.com/nhatlddev/zk-attendance-tool/releases)
+(Windows `.zip` / Linux `.tar.gz`, built by the release workflow on
+version tags). It contains both binaries — no installer, no runtime
+dependencies:
+
+- `zk-api` — HTTP API server. Run it, create the first admin, open
+  the docs/test page:
+
+  ```powershell
+  .\zk-api.exe            # Windows; ./zk-api on Linux
+  # listens on http://127.0.0.1:8787 — then create the first admin:
+  curl -X POST http://127.0.0.1:8787/api/v1/auth/setup -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
+  # open http://127.0.0.1:8787/docs and log in
+  ```
+
+- `zk-attendance-tool` — desktop GUI. Just launch it, set the scan
+  range, and click **Scan devices**.
+
+### Build from source
+
+Requires Rust ≥ 1.85. On Linux the GUI additionally needs the usual
+X11/Wayland development libraries for egui/winit; the API server
+builds anywhere.
+
+```bash
+git clone https://github.com/nhatlddev/zk-attendance-tool.git
+cd zk-attendance-tool
+cargo build --release -p zk-api -p zk-app
+./target/release/zk-api               # API server
+./target/release/zk-attendance-tool   # desktop GUI
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup,
+[SECURITY.md](SECURITY.md) for the security model and vulnerability
+reporting, [CHANGELOG.md](CHANGELOG.md) for release notes, and
+[docs/roadmap.md](docs/roadmap.md) for the phased plan.
 
 ## Features
 

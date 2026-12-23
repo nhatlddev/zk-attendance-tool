@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest an improvement or new capability
+title: "[feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do that is hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work? API shape, UI flow, config — whatever you have.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use today, or other designs you thought about.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - API server (zk-api)
+        - Desktop GUI (zk-app)
+        - Device support (zk-core)
+        - Storage / reports (zk-store)
+        - Docs / deployment
+        - Other

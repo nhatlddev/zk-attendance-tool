@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/nhatlddev/zk-attendance-tool/security/advisories/new
+    about: Report security problems privately — please do not open a public issue.
+  - name: Roadmap
+    url: https://github.com/nhatlddev/zk-attendance-tool/blob/develop/docs/roadmap.md
+    about: Check the phased plan before requesting a feature that may already be planned.
