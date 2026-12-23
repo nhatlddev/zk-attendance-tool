@@ -68,7 +68,7 @@ system database needed), with login, roles, API keys and an audit log.
 cargo run -p zk-api            # listens on http://127.0.0.1:8787
 # First run: create the first admin (exactly once), then open the
 # built-in docs/test page:
-curl -X POST http://127.0.0.1:8787/api/v1/auth/setup -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"change-me-now\"}"
+curl -X POST http://127.0.0.1:8787/api/v1/auth/setup -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
 #   http://127.0.0.1:8787/docs
 ```
 
@@ -127,7 +127,7 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 Try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:
 
 ```powershell
-curl -X POST http://127.0.0.1:8787/api/v1/auth/login -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"change-me-now\"}"
+curl -X POST http://127.0.0.1:8787/api/v1/auth/login -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"<choose-a-strong-password>\"}"
 curl http://127.0.0.1:8787/health -H "Authorization: Bearer <session-token>"
 curl -X POST http://127.0.0.1:8787/api/v1/devices/probe -H "Authorization: Bearer <session-token>" -H "Content-Type: application/json" -d "{\"ip\":\"192.168.1.201\"}"
 curl "http://127.0.0.1:8787/api/v1/stored/attendance?from=2026-12-01&to=2026-12-23" -H "X-Api-Key: zk_<api-key>"
