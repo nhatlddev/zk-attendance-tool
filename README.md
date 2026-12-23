@@ -22,7 +22,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  ├─ zk-core/   # domain layer — NO GUI dependency
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
 │  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
-│  ├─ zk-api/    # localhost HTTP/JSON API  (lib `zk_api` + bin `zk-api`, 22 tests)
+│  ├─ zk-api/    # localhost HTTP/JSON API  (lib `zk_api` + bin `zk-api`, 31 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
 │  │   http/  · application/  · ports/  · infrastructure/
 │  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
@@ -47,7 +47,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 git clone <your-repo>
 cd zk-attendance-tool
 cargo run --release -p zk-app   # launch the desktop app
-cargo test --workspace          # 35 tests (5 i18n + 8 core + 22 api)
+cargo test --workspace          # 44 tests (5 i18n + 8 core + 31 api)
 ```
 
 Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan devices**.
@@ -59,6 +59,8 @@ payroll software. It has no extra dependencies beyond the workspace crates.
 
 ```powershell
 cargo run -p zk-api            # listens on http://127.0.0.1:8787
+# then open the built-in docs/test page in your browser:
+#   http://127.0.0.1:8787/docs
 ```
 
 Attendance data is personnel data, so the API binds **localhost only** by
@@ -67,8 +69,9 @@ default. Environment variables:
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. A non-loopback address is refused unless `ZK_API_TOKEN` is set. |
-| `ZK_API_TOKEN` | *(unset)* | When set, every request must carry this value in the `X-Api-Key` header. |
+| `ZK_API_TOKEN` | *(unset)* | When set, every API request must carry this value in the `X-Api-Key` header (`/docs` and `/openapi.json` are exempt so the docs page can load). |
 | `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
+| `ZK_API_DOCS` | `on` | Embedded docs/test page at `/docs` + OpenAPI spec at `/openapi.json`. Set to `off` to disable both. |
 
 Endpoints (all responses are JSON; errors are `{"error": "..."}` with a
 matching HTTP status — 400 invalid input, 401 missing/invalid API key,
@@ -76,10 +79,14 @@ matching HTTP status — 400 invalid input, 401 missing/invalid API key,
 
 | Endpoint | Description |
 |----------|-------------|
+| `GET /docs` | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels per endpoint (self-contained, works offline; `/` redirects here) |
+| `GET /openapi.json` | OpenAPI 3.0 description of this API |
 | `GET /health` | `{"status":"ok","version":"..."}` |
 | `POST /api/v1/devices/probe` | Body `{"ip":"192.168.1.201","port":4370}` (`port` optional) → device info + user list |
 | `GET /api/v1/devices?range=192.168.1.0/24` | Scan a range (CIDR / interval / list, max 4 096 hosts; `range` defaults to the configured scan range, optional `port`) → devices found |
 | `GET /api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23` | Attendance history of one device; `from`/`to` accept `YYYY-MM-DD` (whole day) or `YYYY-MM-DD HH:MM:SS`, optional `port` |
+
+Try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:
 
 ```powershell
 curl http://127.0.0.1:8787/health

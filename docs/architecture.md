@@ -84,11 +84,38 @@ Environment variables only; no config file, no secrets in the repo.
 | Variable             | Default          | Meaning |
 |----------------------|------------------|---------|
 | `ZK_API_BIND`        | `127.0.0.1:8787` | Listen address. Non-loopback is refused unless `ZK_API_TOKEN` is set (attendance data is personnel data). |
-| `ZK_API_TOKEN`       | *(unset)*        | When set, every request (incl. `/health`) must carry it in `X-Api-Key`. |
+| `ZK_API_TOKEN`       | *(unset)*        | When set, every API request (incl. `/health`) must carry it in `X-Api-Key`. `/docs` and `/openapi.json` are exempt (see below). |
 | `ZK_DEVICE_PASSWORD` | `0`              | ZKTeco device communication password. |
+| `ZK_API_DOCS`        | `on`             | Embedded docs/test page + OpenAPI spec. `off`/`false`/`0` disables both routes (404). |
 
 Parsing and validation live in `config.rs` (`ApiConfig::from_env`,
 pure `from_lookup` for tests).
+
+## Embedded docs page and OpenAPI spec
+
+`GET /docs` serves a self-contained, detailed multilingual guide
+(vi/en/zh-CN/zh-TW, matching `zk-app`'s i18n set; language switcher
+persisted in `localStorage`, auto-detected from `navigator.language`)
+with a live try-it panel inside each endpoint section, and
+`GET /openapi.json` a hand-written OpenAPI 3.0 spec; both
+assets live in `crates/zk-api/assets/` and are compiled into the
+binary with `include_str!` — no CDN, no extra files, works offline.
+`GET /` redirects to `/docs`.
+
+Auth exemption: the page and spec contain no data, and the page must
+load before the user can type the API key, so these three routes skip
+`X-Api-Key` even when `ZK_API_TOKEN` is set. The endpoints the page
+calls enforce auth as usual; the key is kept only in the tab's
+`sessionStorage` and sent as a header, never in a URL. Deployments
+that do not want the page at all set `ZK_API_DOCS=off`, which turns
+all three routes into 404s. The page is served with
+`Content-Security-Policy: default-src 'none'` (inline script/style and
+same-origin fetch only), `X-Frame-Options: DENY`, `nosniff`, and
+`Referrer-Policy: no-referrer`.
+
+The OpenAPI spec is maintained by hand next to the DTOs; the
+integration tests pin that it parses and lists every v1 path. Update
+it in the same change as any endpoint/DTO change.
 
 ## Error model
 
@@ -125,7 +152,10 @@ them at the application boundary.
 - Workspace lints (`[workspace.lints]`): `unsafe_code = "forbid"` and
   `clippy::all = "deny"`, opted into by `zk-api` only — so clippy is
   strict for the API crate while `zk-core`'s pre-existing warning stays
-  a warning. `zk-core` already forbids unsafe in `lib.rs`.
+  a warning. `zk-core` already forbids unsafe in `lib.rs`. `zk-core`
+  and `zk-app` carry an intentionally empty `[lints]` section (with a
+  comment) so cargo does not warn about missing lint inheritance;
+  they opt in once clippy-clean.
 
 ## Future migration path (not now)
 
@@ -134,8 +164,8 @@ Deliberately deferred until a concrete need appears:
 - **axum/tokio** if streaming (live-trace SSE), TLS, or many concurrent
   clients become requirements; the layering above keeps that swap
   inside `http/` + `infrastructure/`.
-- **OpenAPI** description generated from the DTOs once external
-  integrators depend on the contract.
+- **Generated OpenAPI** (from the DTOs) if the hand-written spec in
+  `assets/openapi.json` starts drifting from the contract.
 - **tracing** structured logs once the API runs as a service rather
   than a local helper.
 - Async gateway port if device sessions move to an async runtime.

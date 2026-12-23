@@ -1,7 +1,8 @@
 //! `X-Api-Key` authentication.
 //!
-//! When a token is configured, every endpoint (including `/health`)
-//! requires it. The comparison is constant-time so the match position
+//! When a token is configured, every API endpoint (including
+//! `/health`) requires it. The docs routes (`/docs`, `/openapi.json`)
+//! are exempt; see `router`. The comparison is constant-time so the match position
 //! does not leak via timing.
 
 use super::request::Request;

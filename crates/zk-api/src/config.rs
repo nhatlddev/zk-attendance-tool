@@ -5,6 +5,7 @@
 //! | `ZK_API_BIND`        | `127.0.0.1:8787` | Listen address.                          |
 //! | `ZK_API_TOKEN`       | *(unset)*        | Required `X-Api-Key` value, when set.    |
 //! | `ZK_DEVICE_PASSWORD` | `0`              | ZKTeco device communication password.    |
+//! | `ZK_API_DOCS`        | `on`             | Embedded `/docs` page + `/openapi.json`.  |
 //!
 //! Attendance data is personnel data, so a non-loopback bind without a
 //! token is refused during validation.
@@ -29,6 +30,9 @@ pub struct ApiConfig {
     pub device_password: u32,
     /// Scan range used by `GET /api/v1/devices` without a `range` parameter.
     pub default_range: String,
+    /// Serve the embedded docs page (`/docs`) and OpenAPI spec
+    /// (`/openapi.json`). Disable with `ZK_API_DOCS=off`.
+    pub docs_enabled: bool,
 }
 
 impl ApiConfig {
@@ -56,11 +60,14 @@ impl ApiConfig {
             None => 0,
         };
 
+        let docs_enabled = parse_docs_flag(get("ZK_API_DOCS").as_deref())?;
+
         let config = Self {
             bind,
             token,
             device_password,
             default_range: Settings::default().range,
+            docs_enabled,
         };
         config.validate()?;
         Ok(config)
@@ -75,6 +82,22 @@ impl ApiConfig {
             )));
         }
         Ok(())
+    }
+}
+
+/// Parse `ZK_API_DOCS`: unset/empty/`on`/`true`/`1` enables the docs
+/// routes; `off`/`false`/`0` disables them; anything else is a config
+/// error so a typo cannot silently leave the page exposed.
+fn parse_docs_flag(raw: Option<&str>) -> Result<bool, ApiError> {
+    match raw
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        None | Some("" | "on" | "true" | "1") => Ok(true),
+        Some("off" | "false" | "0") => Ok(false),
+        Some(other) => Err(ApiError::Config(format!(
+            "ZK_API_DOCS must be on/off (got: {other})"
+        ))),
     }
 }
 
@@ -101,6 +124,20 @@ mod tests {
         assert!(config.token.is_none());
         assert_eq!(config.device_password, 0);
         assert_eq!(config.default_range, "172.16.1.0/24");
+        assert!(config.docs_enabled);
+    }
+
+    #[test]
+    fn docs_flag_parses_on_and_off() {
+        for raw in ["on", "true", "1", " ON ", ""] {
+            let config = ApiConfig::from_lookup(lookup(&[("ZK_API_DOCS", raw)])).unwrap();
+            assert!(config.docs_enabled, "raw: {raw:?}");
+        }
+        for raw in ["off", "false", "0", " Off "] {
+            let config = ApiConfig::from_lookup(lookup(&[("ZK_API_DOCS", raw)])).unwrap();
+            assert!(!config.docs_enabled, "raw: {raw:?}");
+        }
+        assert!(ApiConfig::from_lookup(lookup(&[("ZK_API_DOCS", "maybe")])).is_err());
     }
 
     #[test]

@@ -1,0 +1,582 @@
+{
+  "components": {
+    "responses": {
+      "BadGateway": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Device refused, errored, or its worker stopped"
+      },
+      "BadRequest": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Invalid IP/port/JSON/query/date/range"
+      },
+      "GatewayTimeout": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Device operation exceeded its deadline"
+      },
+      "MethodNotAllowed": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Known path, wrong method; Allow header names the right one"
+      },
+      "Unauthorized": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Missing or invalid X-Api-Key header (only when ZK_API_TOKEN is set)"
+      }
+    },
+    "schemas": {
+      "AttendanceRecord": {
+        "properties": {
+          "device": {
+            "format": "ipv4",
+            "type": "string"
+          },
+          "fetched_at": {
+            "example": "2026-12-23 09:00:00",
+            "type": "string"
+          },
+          "punch": {
+            "description": "Raw firmware in/out status code",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "History",
+              "Live"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Raw firmware verification-method code",
+            "type": "integer"
+          },
+          "timestamp": {
+            "example": "2026-12-23 08:01:00",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "Employee ID (PIN) on the device",
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AttendanceResponse": {
+        "properties": {
+          "count": {
+            "description": "Records after date filtering",
+            "format": "int64",
+            "type": "integer"
+          },
+          "device": {
+            "format": "ipv4",
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/AttendanceRecord"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device",
+          "port",
+          "count",
+          "truncated",
+          "records"
+        ],
+        "type": "object"
+      },
+      "DeviceInfo": {
+        "properties": {
+          "device_time": {
+            "example": "2026-12-23 09:00:00",
+            "type": "string"
+          },
+          "faces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fingers": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "firmware": {
+            "type": "string"
+          },
+          "first_seen": {
+            "type": "string"
+          },
+          "ip": {
+            "format": "ipv4",
+            "type": "string"
+          },
+          "last_seen": {
+            "type": "string"
+          },
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "records": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "udp": {
+            "description": "Device only replies over UDP (legacy firmware)",
+            "type": "boolean"
+          },
+          "users": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "example": "invalid IPv4 address: 300.1.1.1",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "example": "ok",
+            "type": "string"
+          },
+          "version": {
+            "example": "0.2.0",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ProbeRequest": {
+        "properties": {
+          "ip": {
+            "example": "192.168.1.201",
+            "format": "ipv4",
+            "type": "string"
+          },
+          "port": {
+            "default": 4370,
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ip"
+        ],
+        "type": "object"
+      },
+      "ProbeResponse": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/DeviceInfo"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/User"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "device",
+          "users"
+        ],
+        "type": "object"
+      },
+      "ScanResponse": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceInfo"
+            },
+            "type": "array"
+          },
+          "elapsed_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "found": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "range": {
+            "example": "172.16.1.0/24",
+            "type": "string"
+          },
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "range",
+          "found",
+          "elapsed_ms",
+          "stopped",
+          "devices"
+        ],
+        "type": "object"
+      },
+      "User": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "description": "Required on API endpoints only when the server runs with ZK_API_TOKEN set. /docs and /openapi.json are exempt.",
+        "in": "header",
+        "name": "X-Api-Key",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "Localhost HTTP/JSON API over zk-core for ZKTeco attendance terminals. Binds 127.0.0.1:8787 by default (ZK_API_BIND). When ZK_API_TOKEN is set, every API endpoint requires the X-Api-Key header; /docs and /openapi.json stay public so the docs page can load. Disable both with ZK_API_DOCS=off.",
+    "title": "zk-api",
+    "version": "0.2.0"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/api/v1/attendance": {
+      "get": {
+        "operationId": "getAttendance",
+        "parameters": [
+          {
+            "description": "IPv4 address of the terminal.",
+            "in": "query",
+            "name": "ip",
+            "required": true,
+            "schema": {
+              "example": "192.168.1.201",
+              "format": "ipv4",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "port",
+            "required": false,
+            "schema": {
+              "default": 4370,
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Start bound: YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "example": "2026-12-01",
+              "type": "string"
+            }
+          },
+          {
+            "description": "End bound: YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "example": "2026-12-23",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceResponse"
+                }
+              }
+            },
+            "description": "Records after date filtering"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "504": {
+            "$ref": "#/components/responses/GatewayTimeout"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {}
+        ],
+        "summary": "Download one terminal's attendance history, filtered by date",
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "operationId": "scanDevices",
+        "parameters": [
+          {
+            "description": "CIDR (172.16.1.0/24), interval (172.16.1.1-172.16.1.50) or comma-separated IPs, each optionally with :port. Defaults to the configured scan range.",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "172.16.1.0/24",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Device port for targets without an explicit :port.",
+            "in": "query",
+            "name": "port",
+            "required": false,
+            "schema": {
+              "default": 4370,
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanResponse"
+                }
+              }
+            },
+            "description": "Scan finished; devices lists the terminals that answered"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "504": {
+            "$ref": "#/components/responses/GatewayTimeout"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {}
+        ],
+        "summary": "Scan a range for answering terminals (max 4096 hosts)",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/probe": {
+      "post": {
+        "operationId": "probeDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "ip": "192.168.1.201",
+                "port": 4370
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ProbeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeResponse"
+                }
+              }
+            },
+            "description": "Device answered"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "504": {
+            "$ref": "#/components/responses/GatewayTimeout"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {}
+        ],
+        "summary": "Probe one terminal: device info plus user list",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "status": "ok",
+                  "version": "0.2.0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Server is up"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {}
+        ],
+        "summary": "Liveness and version",
+        "tags": [
+          "system"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "Default local bind",
+      "url": "http://127.0.0.1:8787"
+    }
+  ],
+  "tags": [
+    {
+      "name": "system"
+    },
+    {
+      "name": "devices"
+    },
+    {
+      "name": "attendance"
+    }
+  ]
+}
