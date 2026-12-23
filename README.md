@@ -80,7 +80,7 @@ reporting, [CHANGELOG.md](CHANGELOG.md) for release notes, and
 - **Export** — CSV (UTF-8 BOM, Excel-friendly) and `.log` (plain text).
 - **Cache** — Auto-save/load `state.json` (devices, records, user names, logs, settings); retention limits 800 k records / 5 k log lines; background writer thread avoids UI jank.
 - **UI** — 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark / System theme; scalable font 0.80–1.60; persistent settings.
-- **API Server + Dashboard** — `zk-api`: embedded multilingual web dashboard at `/` (overview, devices, live trace, attendance explorer with monthly summaries, Excel/CSV export, employee directory, admin screens) plus username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
+- **API Server + Dashboard** — `zk-api`: embedded React + Ant Design web dashboard at `/` (source in `web/`) (overview, devices, live trace, attendance explorer with monthly summaries, Excel/CSV export, employee directory, admin screens) plus username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
 
 ## Architecture
 
@@ -95,7 +95,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  │   model.rs  · error.rs  · migrations.rs  · store/
 │  ├─ zk-api/    # HTTP API server + dashboard, axum + auth (lib `zk_api` + bin `zk-api`, 59 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
-│  │   http/  · application/  · ports/  · infrastructure/  · assets/ (dashboard + docs + OpenAPI)
+│  │   http/  · application/  · ports/  · infrastructure/  · assets/ (built web UI + OpenAPI)
 │  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
        main.rs · fonts.rs · theme.rs · state.rs
        i18n/{mod,vi,en,zh_cn,zh_tw}.rs          (5 unit tests)
@@ -176,8 +176,8 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 
 | Endpoint | Role | Description |
 |----------|------|-------------|
-| `GET /` | public | Embedded dashboard SPA (vi/en/zh-CN/zh-TW): overview, devices, live trace, attendance explorer + monthly summary, Excel/CSV export, employees, admin. Self-contained, works offline |
-| `GET /docs` | public | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels (self-contained, works offline) |
+| `GET /` | public | Embedded dashboard SPA (vi/en/zh-CN/zh-TW): overview, devices, live trace, attendance explorer + monthly summary, Excel/CSV export, employees, admin. React + Ant Design, embedded, works offline |
+| `GET /docs` | public | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels (same React app, works offline) |
 | `GET /openapi.json` | public | OpenAPI 3.0 description of this API |
 | `POST /api/v1/auth/setup` | public, once | Create the first admin; returns a session token + cookie (409 after setup) |
 | `POST /api/v1/auth/login` | public | Username/password → session token + cookie |

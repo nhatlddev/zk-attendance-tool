@@ -224,7 +224,9 @@ async fn health_returns_200() {
 
 #[tokio::test]
 async fn unknown_path_returns_404() {
-    let response = app().get("/nope").await;
+    // Unknown API paths keep the JSON 404 contract; unknown non-API
+    // GET paths are SPA client routes (see spa_fallback test).
+    let response = app().get("/api/v1/nope").await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
     assert!(response.json()["error"].is_string());
 }
@@ -385,134 +387,57 @@ async fn gateway_errors_map_to_502_and_504() {
 // ---- docs page / OpenAPI ----
 
 #[tokio::test]
-async fn docs_page_is_self_contained_html() {
-    let response = app().get("/docs").await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(
-        response.header("content-type"),
-        Some("text/html; charset=utf-8")
-    );
-    let html = response.text();
-    for path in [
-        "/health",
-        "/api/v1/devices/probe",
-        "/api/v1/devices",
-        "/api/v1/attendance",
-        "/api/v1/auth/login",
-        "/api/v1/auth/setup",
-        "/openapi.json",
-    ] {
-        assert!(html.contains(path), "docs page missing {path}");
-    }
-    // Guide sections (read-while-testing layout with TOC anchors).
-    for anchor in [
-        "overview",
-        "quickstart",
-        "config",
-        "auth",
-        "workflow",
-        "health",
-        "probe",
-        "devices",
-        "attendance",
-        "live",
-        "errors",
-        "troubleshooting",
-        "integration",
-        "openapi",
-    ] {
-        assert!(
-            html.contains(&format!("<section id=\"{anchor}\"")),
-            "docs page missing section {anchor}"
+async fn spa_index_served_at_root_and_docs() {
+    // React + Ant Design frontend (web/), built into assets/web and
+    // embedded by build.rs. Both routes serve the SPA entry; the
+    // client router renders dashboard vs guide by pathname.
+    for target in ["/", "/docs"] {
+        let response = app().get(target).await;
+        assert_eq!(response.status, StatusCode::OK, "target: {target}");
+        assert_eq!(
+            response.header("content-type"),
+            Some("text/html; charset=utf-8")
         );
-        assert!(
-            html.contains(&format!("href=\"#{anchor}\"")),
-            "docs TOC missing link {anchor}"
-        );
+        let html = response.text();
+        assert!(html.contains("<div id=\"root\">"), "SPA root missing");
+        assert!(html.contains("/assets/"), "hashed asset reference missing");
+        assert!(!html.contains("http://"), "external http in index");
+        assert!(!html.contains("https://"), "external https in index");
+        assert_eq!(response.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(response.header("x-frame-options"), Some("DENY"));
+        assert!(response
+            .header("content-security-policy")
+            .is_some_and(
+                |csp| csp.contains("default-src 'none'") && csp.contains("script-src 'self'")
+            ));
+        assert_eq!(response.header("referrer-policy"), Some("no-referrer"));
     }
-    // Sidebar account block: username/password login + first-admin
-    // setup + logout, so users are not stuck at 401 with only an
-    // X-Api-Key box.
-    for marker in [
-        "login-username",
-        "login-password",
-        "login-btn",
-        "setup-btn",
-        "logout-btn",
-        "account-status",
-        "/api/v1/auth/logout",
-        "/api/v1/auth/me",
-        "zk-session-token",
-        "live-start",
-        "live-stop",
-        "live-log",
-        "/api/v1/live",
-    ] {
-        assert!(html.contains(marker), "docs page missing {marker}");
-    }
-    // Multilingual switcher: vi / en / zh-CN / zh-TW.
-    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
-        assert!(
-            html.contains(&format!("data-lang=\"{lang}\"")),
-            "docs page missing language {lang}"
-        );
-    }
-    // Offline-safe: no external assets of any kind. The only absolute
-    // URLs allowed are localhost examples in the guide text.
-    let without_localhost = html.replace("http://127.0.0.1", "");
-    assert!(
-        !without_localhost.contains("http://"),
-        "external http reference in docs"
-    );
-    assert!(
-        !without_localhost.contains("https://"),
-        "external https reference in docs"
-    );
-    assert!(!html.contains("<script src"), "external script in docs");
-    assert!(!html.contains("<link"), "external stylesheet in docs");
-    // Security headers on the page.
-    assert_eq!(response.header("x-content-type-options"), Some("nosniff"));
-    assert_eq!(response.header("x-frame-options"), Some("DENY"));
-    assert!(response
-        .header("content-security-policy")
-        .is_some_and(|csp| csp.contains("default-src 'none'")));
-    assert_eq!(response.header("referrer-policy"), Some("no-referrer"));
 }
 
 #[tokio::test]
-async fn docs_i18n_dictionaries_have_identical_keys() {
-    let html = app().get("/docs").await.text();
-    // The dictionary is embedded as JSON between the i18n markers.
-    let start = html.find("const I18N = ").expect("i18n dictionary") + "const I18N = ".len();
-    let end = html.find(";\n// </i18n>").expect("i18n end marker");
-    let dict: serde_json::Value =
-        serde_json::from_str(&html[start..end]).expect("i18n dictionary is valid JSON");
-    let dict = dict.as_object().expect("i18n dictionary is an object");
-    let languages: Vec<&String> = dict.keys().collect();
-    assert_eq!(languages.len(), 4, "expected 4 languages: {languages:?}");
-    let mut reference: Option<Vec<&String>> = None;
-    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
-        let entries = dict[lang]
-            .as_object()
-            .unwrap_or_else(|| panic!("missing language {lang}"));
-        assert!(
-            entries.len() > 100,
-            "{lang} dictionary too small: {} keys",
-            entries.len()
-        );
-        assert!(
-            entries
-                .values()
-                .all(|v| v.as_str().is_some_and(|s| !s.is_empty())),
-            "{lang} has empty translations"
-        );
-        let mut keys: Vec<&String> = entries.keys().collect();
-        keys.sort();
-        match &reference {
-            None => reference = Some(keys),
-            Some(expected) => assert_eq!(&keys, expected, "{lang} key set differs"),
-        }
-    }
+async fn spa_assets_served_with_mime_and_immutable_cache() {
+    let html = app().get("/").await.text();
+    // Extract the hashed JS entry referenced by index.html.
+    let start = html.find("/assets/").expect("asset path") + 1;
+    let end = html[start..].find('"').expect("asset path end") + start;
+    let asset_path = format!("/{}", &html[start..end]);
+    let response = app().get(&asset_path).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(response
+        .header("content-type")
+        .is_some_and(|ct| ct.contains("javascript") || ct.contains("css")));
+    assert!(response
+        .header("cache-control")
+        .is_some_and(|cc| cc.contains("immutable")));
+    let missing = app().get("/assets/nope-404.js").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn spa_fallback_serves_index_for_client_routes() {
+    let response = app().get("/some/client/route").await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert!(response.text().contains("<div id=\"root\">"));
 }
 
 #[tokio::test]
@@ -556,90 +481,6 @@ async fn openapi_spec_is_valid_and_complete() {
         "X-Api-Key"
     );
     assert!(spec["components"]["schemas"]["Error"].is_object());
-}
-
-#[tokio::test]
-async fn root_serves_dashboard() {
-    let response = app().get("/").await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(
-        response.header("content-type"),
-        Some("text/html; charset=utf-8")
-    );
-    let html = response.text();
-    for marker in [
-        "login-form",
-        "navOverview",
-        "/api/v1/stats/overview",
-        "/api/v1/stored/employees",
-        "/api/v1/reports/monthly",
-        "/api/v1/export/attendance.",
-        "exportCsv",
-        "exportExcel",
-        "/api/v1/admin/backup",
-        "/api/v1/admin/restore",
-        "backupDownload",
-        "restoreDatabase",
-        "/api/v1/live",
-        "zk-session-token",
-    ] {
-        assert!(html.contains(marker), "dashboard missing {marker}");
-    }
-    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
-        assert!(
-            html.contains(&format!("data-lang=\"{lang}\"")) || html.contains(lang),
-            "dashboard missing language {lang}"
-        );
-    }
-    // Self-contained: no external assets.
-    let without_localhost = html.replace("http://127.0.0.1", "");
-    assert!(
-        !without_localhost.contains("http://"),
-        "external http in dashboard"
-    );
-    assert!(
-        !without_localhost.contains("https://"),
-        "external https in dashboard"
-    );
-    assert!(
-        !html.contains("<script src"),
-        "external script in dashboard"
-    );
-    assert!(!html.contains("<link"), "external stylesheet in dashboard");
-    assert_eq!(response.header("x-frame-options"), Some("DENY"));
-    assert!(response
-        .header("content-security-policy")
-        .is_some_and(|csp| csp.contains("default-src 'none'")));
-}
-
-#[tokio::test]
-async fn dashboard_i18n_dictionaries_have_identical_keys() {
-    let html = app().get("/").await.text();
-    let start = html.find("const I18N = ").expect("i18n dictionary") + "const I18N = ".len();
-    let end = html.find(";\n// </i18n>").expect("i18n end marker");
-    let dict: serde_json::Value =
-        serde_json::from_str(&html[start..end]).expect("i18n dictionary is valid JSON");
-    let dict = dict.as_object().expect("i18n dictionary is an object");
-    assert_eq!(dict.len(), 4, "expected 4 languages");
-    let mut reference: Option<Vec<&String>> = None;
-    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
-        let entries = dict[lang]
-            .as_object()
-            .unwrap_or_else(|| panic!("missing language {lang}"));
-        assert!(entries.len() > 80, "{lang} dictionary too small");
-        assert!(
-            entries
-                .values()
-                .all(|v| v.as_str().is_some_and(|text| !text.is_empty())),
-            "{lang} has empty translations"
-        );
-        let mut keys: Vec<&String> = entries.keys().collect();
-        keys.sort();
-        match &reference {
-            None => reference = Some(keys),
-            Some(expected) => assert_eq!(&keys, expected, "{lang} key set differs"),
-        }
-    }
 }
 
 #[tokio::test]

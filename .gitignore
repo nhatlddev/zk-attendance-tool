@@ -3,3 +3,5 @@
 *.log
 *.csv
 *.tmp
+
+web/node_modules

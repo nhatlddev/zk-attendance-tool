@@ -13,6 +13,15 @@
 # by design. After the first admin exists you can drop the ZK_ADMIN_*
 # variables. See docker-compose.yml for commented examples.
 
+# ---- frontend stage --------------------------------------------------
+FROM node:24-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web ./
+# Vite emits into ../crates/zk-api/assets/web relative to web/.
+RUN mkdir -p /crates/zk-api/assets && npm run build
+
 # ---- build stage -----------------------------------------------------
 FROM rust:1.85-slim AS builder
 WORKDIR /build
@@ -28,6 +37,7 @@ RUN apt-get update \
 # build context.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY --from=web /crates/zk-api/assets/web ./crates/zk-api/assets/web
 
 # Server only — never the GUI crate.
 RUN cargo build --release --locked -p zk-api
