@@ -12,12 +12,15 @@ use std::sync::Arc;
 
 use zk_core::model::{DeviceInfo, RecordSource};
 use zk_core::net::{self, DEFAULT_PORT};
-use zk_store::{AttendanceFilter, AttendanceInsert, DeviceUpsert, Store};
+use zk_store::{AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, Store};
 
 use super::dto::{
     AttendanceResponse, DeviceUserDto, HealthResponse, ProbeRequest, ProbeResponse, ScanResponse,
-    StoredAttendanceResponse, StoredDevicesResponse,
+    StatusHistoryResponse, StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
 };
+use super::live::{LiveHub, LiveStreamEvent};
+use super::sync::{SyncResponse, SyncService, SyncStatusResponse};
+use super::webhook::{WebhookConfig, WebhookNotifier};
 use crate::error::ApiError;
 use crate::ports::DeviceGateway;
 
@@ -37,15 +40,121 @@ pub struct DeviceService {
     gateway: Arc<dyn DeviceGateway>,
     store: Arc<Store>,
     default_range: String,
+    live: Arc<LiveHub>,
+    sync: Arc<SyncService>,
+}
+
+/// Phase 2 runtime options (background sync + webhooks).
+#[derive(Default)]
+pub struct DeviceServiceOptions {
+    pub sync_interval_secs: u64,
+    pub webhook: Option<WebhookConfig>,
 }
 
 impl DeviceService {
     pub fn new(gateway: Arc<dyn DeviceGateway>, store: Arc<Store>, default_range: String) -> Self {
+        Self::with_options(
+            gateway,
+            store,
+            default_range,
+            DeviceServiceOptions::default(),
+        )
+    }
+
+    pub fn with_options(
+        gateway: Arc<dyn DeviceGateway>,
+        store: Arc<Store>,
+        default_range: String,
+        options: DeviceServiceOptions,
+    ) -> Self {
+        let webhook = WebhookNotifier::new(options.webhook, Arc::clone(&store));
+        let live = Arc::new(LiveHub::new(
+            Arc::clone(&gateway),
+            Arc::clone(&store),
+            webhook,
+        ));
+        let sync = Arc::new(SyncService::new(
+            Arc::clone(&gateway),
+            Arc::clone(&store),
+            options.sync_interval_secs,
+        ));
         Self {
             gateway,
             store,
             default_range,
+            live,
+            sync,
         }
+    }
+
+    /// Start background sync if configured (call inside tokio runtime).
+    pub fn start_background(&self) {
+        self.sync.start_background();
+    }
+
+    /// Subscribe to a device's realtime stream (shared capture).
+    /// Viewer role may watch: tracing is read-only.
+    pub fn subscribe_live(
+        &self,
+        actor: &str,
+        ip: Option<&str>,
+        port: Option<&str>,
+    ) -> Result<tokio::sync::broadcast::Receiver<LiveStreamEvent>, ApiError> {
+        let ip_raw = ip.ok_or_else(|| ApiError::bad_request("missing required parameter: ip"))?;
+        let ip = parse_ip(ip_raw)?;
+        let port = match port {
+            Some(raw) => parse_port_str(raw)?,
+            None => DEFAULT_PORT,
+        };
+        Ok(self.live.subscribe(actor, &ip, port))
+    }
+
+    /// Manual sync: one device when `ip` is given, else all known.
+    pub fn sync(&self, actor: &str, request: SyncRequest) -> Result<SyncResponse, ApiError> {
+        match request.ip.as_deref() {
+            Some(raw) => {
+                let ip = parse_ip(raw)?;
+                let port = parse_port(request.port)?;
+                self.sync.sync_all(actor, Some((&ip, port)))
+            }
+            None => self.sync.sync_all(actor, None),
+        }
+    }
+
+    pub fn sync_status(&self) -> Result<SyncStatusResponse, ApiError> {
+        self.sync.status()
+    }
+
+    /// Online/offline transition history of one stored device.
+    pub fn status_history(
+        &self,
+        ip: &str,
+        port: Option<&str>,
+        limit: Option<&str>,
+        offset: Option<&str>,
+    ) -> Result<StatusHistoryResponse, ApiError> {
+        let ip = parse_ip(ip)?;
+        let port = match port {
+            Some(raw) => parse_port_str(raw)?,
+            None => DEFAULT_PORT,
+        };
+        let limit = parse_page_value(limit, "limit", DEFAULT_PAGE_LIMIT)?;
+        if limit == 0 || limit > MAX_PAGE_LIMIT {
+            return Err(ApiError::bad_request(format!(
+                "limit must be between 1 and {MAX_PAGE_LIMIT}"
+            )));
+        }
+        let offset = parse_page_value(offset, "offset", 0)?;
+        let (events, total) = self.store.device_status_history(&ip, port, limit, offset)?;
+        Ok(StatusHistoryResponse {
+            device: ip,
+            port,
+            total,
+            count: events.len(),
+            limit,
+            offset,
+            events,
+        })
     }
 
     /// Liveness probe; never touches a device.
@@ -61,7 +170,18 @@ impl DeviceService {
     pub fn probe(&self, actor: &str, request: ProbeRequest) -> Result<ProbeResponse, ApiError> {
         let ip = parse_ip(&request.ip)?;
         let port = parse_port(request.port)?;
-        let outcome = self.gateway.probe(&ip, port)?;
+        let outcome = match self.gateway.probe(&ip, port) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = self.store.set_device_status(
+                    &ip,
+                    port,
+                    DeviceStatus::Offline,
+                    &err.to_string(),
+                );
+                return Err(err.into());
+            }
+        };
         self.store.upsert_device(&device_upsert(&outcome.device))?;
         self.store.upsert_employees(&ip, port, &outcome.users)?;
         self.audit(
@@ -148,7 +268,21 @@ impl DeviceService {
             }
         }
 
-        let outcome = self.gateway.attendance(&ip, port)?;
+        let outcome = match self.gateway.attendance(&ip, port) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = self.store.set_device_status(
+                    &ip,
+                    port,
+                    DeviceStatus::Offline,
+                    &err.to_string(),
+                );
+                return Err(err.into());
+            }
+        };
+        let _ =
+            self.store
+                .set_device_status(&ip, port, DeviceStatus::Online, "attendance download ok");
         let inserts: Vec<AttendanceInsert> = outcome
             .records
             .iter()

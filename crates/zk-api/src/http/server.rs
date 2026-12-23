@@ -19,6 +19,7 @@ pub async fn serve(addr: SocketAddr, state: AppState) -> Result<(), ApiError> {
     if state.docs_enabled {
         println!("zk-api docs/test page: http://{addr}/docs");
     }
+    state.devices.start_background();
     axum::serve(listener, build_router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

@@ -60,7 +60,7 @@ reporting, [CHANGELOG.md](CHANGELOG.md) for release notes, and
 - **Export** — CSV (UTF-8 BOM, Excel-friendly) and `.log` (plain text).
 - **Cache** — Auto-save/load `state.json` (devices, records, user names, logs, settings); retention limits 800 k records / 5 k log lines; background writer thread avoids UI jank.
 - **UI** — 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark / System theme; scalable font 0.80–1.60; persistent settings.
-- **API Server** — `zk-api`: username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), audit log, embedded multilingual docs/test page and OpenAPI spec.
+- **API Server** — `zk-api`: username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
 
 ## Architecture
 
@@ -142,10 +142,11 @@ of session tokens/API keys are stored. Five consecutive failed logins
 lock the username for 60 seconds. `/docs`, `/openapi.json`, login and
 the one-time setup are public.
 
-**Roles.** `viewer` is read-only (`/health`, stored data). `admin`
-additionally runs device operations (probe/scan/download) and manages
-users, API keys and the audit log. Probe/scan/download persist what
-they learn (deduplicated) and are audit-logged.
+**Roles.** `viewer` is read-only (`/health`, stored data, live trace,
+sync status). `admin` additionally runs device operations
+(probe/scan/download/sync) and manages users, API keys and the audit
+log. Probe/scan/download/sync/live persist what they learn
+(deduplicated) and are audit-logged.
 
 Endpoints (all responses are JSON; errors are `{"error": "..."}` with a
 matching HTTP status — 400 invalid input, 401 missing/invalid
@@ -164,10 +165,14 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 | `POST /api/v1/devices/probe` | admin | Body `{"ip":"192.168.1.201","port":4370}` (`port` optional) → device info + user list; persists both |
 | `GET /api/v1/devices?range=192.168.1.0/24` | admin | Scan a range (CIDR / interval / list, max 4 096 hosts) → devices found; persists them |
 | `GET /api/v1/attendance?ip=192.168.1.201&from=2026-12-01&to=2026-12-23` | admin | Download attendance history (persisted, deduplicated), return the date-filtered view |
-| `GET /api/v1/stored/devices` | viewer+ | Devices persisted by earlier probes/scans |
+| `GET /api/v1/stored/devices` | viewer+ | Known devices with online/offline status, last sync and last error |
 | `GET /api/v1/stored/attendance?from=&to=&ip=&user_id=&limit=&offset=` | viewer+ | Persisted records, filtered and paged (newest first) |
 | `GET`/`POST /api/v1/users`, `DELETE /api/v1/users/{id}` | admin | Manage login accounts |
 | `GET`/`POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` | admin | Manage API keys (POST returns the plaintext once; DELETE revokes) |
+| `GET /api/v1/live?ip=&port=` | viewer+ | Realtime trace as Server-Sent Events (`state`/`punch`/`error`, heartbeat); one shared capture per device, punches persisted |
+| `POST /api/v1/devices/sync` | admin | Sync one device (`{"ip":...}`) or all known devices (empty body); persists last 7 days |
+| `GET /api/v1/devices/sync/status` | viewer+ | Background-sync config + per-device sync state |
+| `GET /api/v1/stored/devices/{ip}/status-history?port=&limit=&offset=` | viewer+ | Online/offline transition history |
 | `GET /api/v1/audit-log?limit=&offset=` | admin | Audit log, newest first |
 
 Try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:

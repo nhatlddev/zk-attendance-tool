@@ -68,6 +68,8 @@ MSRV is ≤ the workspace `rust-version` (1.85):
 | `sha2` 0.10 | SHA-256 hashes of session tokens / API keys at rest. |
 | `getrandom` 0.3 | OS randomness for tokens, keys and password salts. |
 | `tower` 0.5 (dev) | Drive the axum router in-process in integration tests. |
+| `tokio-stream` 0.1 | Broadcast receiver → SSE stream adapter. |
+| `ureq` 3 + `rustls` 0.23 (ring) | Webhook POSTs only; blocking client on `spawn_blocking`, https without OpenSSL/aws-lc toolchain. HMAC-SHA256 is implemented over `sha2` directly. |
 
 ## Request flow
 
@@ -110,23 +112,27 @@ Role matrix (enforced in `http/handlers`, rules in
 | Endpoint group | Viewer | Admin |
 |----------------|--------|-------|
 | `GET /health`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout` | ✓ | ✓ |
-| `GET /api/v1/stored/devices`, `GET /api/v1/stored/attendance` | ✓ | ✓ |
-| `POST /api/v1/devices/probe`, `GET /api/v1/devices`, `GET /api/v1/attendance` | ✗ 403 | ✓ |
+| `GET /api/v1/stored/devices`, `GET /api/v1/stored/attendance`, status history | ✓ | ✓ |
+| `GET /api/v1/live` (SSE trace), `GET /api/v1/devices/sync/status` | ✓ | ✓ |
+| probe, scan, attendance download, `POST /api/v1/devices/sync` | ✗ 403 | ✓ |
 | `GET`/`POST`/`DELETE /api/v1/users`, `/api/v1/api-keys`, `GET /api/v1/audit-log` | ✗ 403 | ✓ |
 
 Audit log entries (actor, action, detail — never secrets): setup,
 bootstrap, login success/failure, logout, user create/delete, API-key
-create/revoke, probe, scan, attendance download (with stored counts).
+create/revoke, probe, scan, attendance download (with stored counts),
+live start/stop, sync (manual/background, with counts or error),
+webhook delivery failures.
 
 ## Persistence (zk-store)
 
-Schema v1 (migrations in `crates/zk-store/src/migrations.rs`, tracked
+Schema v2 (migrations in `crates/zk-store/src/migrations.rs`, tracked
 by `PRAGMA user_version`, applied idempotently on open):
 
 - `users(id, username UNIQUE, password_hash, role, created_at, disabled)`
 - `sessions(token_hash PK, user_id FK CASCADE, expires_at, created_at)`
 - `api_keys(id, name, key_hash UNIQUE, role, created_at, last_used_at, revoked)`
-- `devices(ip, port, serial, name, model, firmware, users_count, records_count, first_seen, last_seen, PK(ip,port))`
+- `devices(ip, port, serial, name, model, firmware, users_count, records_count, first_seen, last_seen, status, last_sync_at, last_error, PK(ip,port))`
+- `device_status_events(id, device_ip, device_port, status, ts, detail)` — transitions only (v2)
 - `employees(device_ip, device_port, user_id_on_device, name, privilege, updated_at, PK composite)`
 - `attendance_records(..., UNIQUE(device_ip, device_port, user_id_on_device, timestamp, status, punch))`
   — re-downloading a history is idempotent; `source` is `history`/`live`.
@@ -136,6 +142,34 @@ Probe upserts the device + its employees; scan upserts found devices;
 attendance download persists the full history (then returns the
 date-filtered view, response shape unchanged). Unknown device fields
 never overwrite stored values; `first_seen` is preserved.
+
+## Realtime trace, sync, webhooks (Phase 2)
+
+`application::live::LiveHub` owns one capture per device: the first
+SSE subscriber starts `spawn_live` through the gateway port, later
+subscribers share a `tokio::sync::broadcast` channel, and the capture
+stops when the last subscriber disconnects. The pump persists punches
+(`source = "live"`, deduplicated against history), updates device
+status (`active` → online, `reconnecting`/error → offline), and fires
+the webhook exactly once per newly stored punch. SSE events:
+`state`, `punch`, `error`, plus 15 s heartbeat comments. Viewer may
+subscribe (read-only); browser `EventSource` cannot set headers, so
+clients use the session cookie or fetch streaming with Bearer auth
+(the docs page does the latter).
+
+`application::sync::SyncService` downloads history per known device
+and persists the last 7 days. Background sync is off by default
+(`ZK_SYNC_INTERVAL_SECS=0`, no surprise LAN traffic); manual sync is
+`POST /api/v1/devices/sync` (one device or all). One sync per device
+at a time (409 / per-device error), failures recorded in
+`last_error` + status history, never fatal to the server.
+
+Webhooks (`ZK_WEBHOOK_URL`, optional `ZK_WEBHOOK_SECRET`): each new
+live punch is POSTed as `{"event":"punch","device":{...},"record":{...},"ts":...}`
+with `X-Zk-Signature: sha256=<HMAC-SHA256 hex>` when a secret is set.
+Best-effort: 5 s timeout, one retry, failures audit-logged.
+Sync-inserted records do not fire webhooks (backfill must not flood
+the receiver).
 
 ## Adding an endpoint
 
@@ -166,6 +200,8 @@ Environment variables only; no config file, no secrets in the repo.
 | `ZK_API_DOCS` | `on` | Embedded docs/test page + OpenAPI spec. `off`/`false`/`0` disables both routes (404). |
 | `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file. |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run admin bootstrap (both together; password ≥ 8 chars). |
+| `ZK_SYNC_INTERVAL_SECS` | `0` (off) | Background sync interval; persists last 7 days per known device. |
+| `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Punch webhook target; secret enables HMAC signature header. |
 
 Parsing lives in `config.rs` (`ApiConfig::from_env`, pure
 `from_lookup` for tests); the bind rule is checked in `run()` after
@@ -246,7 +282,7 @@ application boundary.
 
 ## Future path
 
-Per [roadmap.md](roadmap.md): Phase 2 realtime SSE trace + scheduled
-sync, Phase 3 embedded web dashboard, Phase 4 packaging. The layering
+Per [roadmap.md](roadmap.md): Phase 3 embedded web dashboard,
+Phase 4 packaging (Phases 0–2 done). The layering
 above keeps each of those inside `http/` + `application/` (plus new
 `zk-store` migrations), without touching the domain crate.

@@ -26,6 +26,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+tokio-stream.workspace = true
+rustls.workspace = true
+ureq.workspace = true
 zk-core.workspace = true
 zk-store.workspace = true
 
