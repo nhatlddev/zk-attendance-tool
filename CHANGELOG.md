@@ -7,6 +7,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Web frontend refactored to a standard React architecture:
+  feature folders, React Query for server state, typed
+  `useReducer` state machines for auth/preferences/live feed,
+  ESLint + Vitest (reducer/http tests). No UI or behavior change.
 - First-run setup wizard in the dashboard (welcome/language/theme,
   create admin, done) driven by the new public
   `GET /api/v1/auth/setup-status`; fixed sidebar/header while only

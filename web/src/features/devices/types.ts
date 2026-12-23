@@ -1,0 +1,33 @@
+export interface StoredDevice {
+  ip: string;
+  port: number;
+  name: string | null;
+  model: string | null;
+  serial: string | null;
+  firmware: string | null;
+  users_count: number | null;
+  records_count: number | null;
+  status: string;
+  first_seen: string;
+  last_seen: string;
+  last_sync_at: string | null;
+  last_error: string | null;
+}
+
+export interface StatusEvent {
+  id: number;
+  device_ip: string;
+  device_port: number;
+  status: string;
+  ts: string;
+  detail: string;
+}
+
+export interface SyncResult {
+  ip: string;
+  port: number;
+  ok: boolean;
+  downloaded: number;
+  stored: number;
+  error: string | null;
+}

@@ -1,0 +1,1 @@
+import{b3 as n,a4 as d}from"./index.js";async function i(e,r){const t=await fetch(e,{headers:n()});if(!t.ok){const s=await t.json().catch(()=>null);throw new d(t.status,s?.error||t.statusText)}const c=await t.blob(),o=URL.createObjectURL(c),a=document.createElement("a");a.href=o,a.download=r,a.click(),URL.revokeObjectURL(o)}export{i as d};
