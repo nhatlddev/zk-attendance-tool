@@ -22,10 +22,12 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Frontend typecheck, i18n parity, build
+      - name: Frontend lint, tests, i18n parity, build
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
+          npm run lint
+          npm test
           npm run check-i18n
           npm run build
           git diff --exit-code -- ../crates/zk-api/assets/web
