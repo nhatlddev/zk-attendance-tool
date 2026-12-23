@@ -20,5 +20,11 @@ serde_json = "1"
 zk-core = { path = "crates/zk-core" }
 zkteco = "1.0.0"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
 [profile.release]
 opt-level = 2

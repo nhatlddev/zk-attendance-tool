@@ -22,8 +22,9 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  ├─ zk-core/   # domain layer — NO GUI dependency
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
 │  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
-│  ├─ zk-api/    # localhost HTTP/JSON API  (bin `zk-api`, 14 unit tests)
-│  │   main.rs  · router.rs  · backend.rs
+│  ├─ zk-api/    # localhost HTTP/JSON API  (lib `zk_api` + bin `zk-api`, 22 tests)
+│  │   main.rs  · lib.rs  · config.rs  · error.rs
+│  │   http/  · application/  · ports/  · infrastructure/
 │  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
        main.rs · fonts.rs · theme.rs · state.rs
        i18n/{mod,vi,en,zh_cn,zh_tw}.rs          (5 unit tests)
@@ -32,6 +33,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 
 - **Domain layer (`zk-core`)** has zero GUI dependencies; communicates via `mpsc` channels sending `WorkerEvent` to the UI.
 - **UI layer (`zk-app`)** uses `eframe`/`egui` 0.32; loads Segoe UI + Microsoft YaHei / JhengHei / SimSun for CJK glyphs.
+- **API layer (`zk-api`)** is layered `http → application → ports ← infrastructure`; see [docs/architecture.md](docs/architecture.md) for the crate map, dependency rules, and how to add an endpoint.
 
 ## Requirements
 
@@ -45,7 +47,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 git clone <your-repo>
 cd zk-attendance-tool
 cargo run --release -p zk-app   # launch the desktop app
-cargo test --workspace          # 27 tests (5 i18n + 8 core + 14 api)
+cargo test --workspace          # 35 tests (5 i18n + 8 core + 22 api)
 ```
 
 Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan devices**.

@@ -6,12 +6,20 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[lib]
+name = "zk_api"
+path = "src/lib.rs"
+
 [[bin]]
 name = "zk-api"
 path = "src/main.rs"
+
+[lints]
+workspace = true
 
 [dependencies]
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zk-core.workspace = true
+
