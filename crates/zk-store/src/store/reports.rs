@@ -4,26 +4,12 @@
 
 use rusqlite::params;
 
-use super::Store;
+use super::like_pattern;
+use super::sqlite::SqliteStore;
 use crate::error::StoreResult;
 use crate::model::{Employee, MonthlySummaryRow, OverviewStats};
 
-/// Escape a user search term for a `LIKE ... ESCAPE '\'` pattern and
-/// wrap it in `%…%` for substring matching.
-pub(crate) fn like_pattern(search: &str) -> String {
-    let mut pattern = String::with_capacity(search.len() + 2);
-    pattern.push('%');
-    for ch in search.chars() {
-        if matches!(ch, '%' | '_' | '\\') {
-            pattern.push('\\');
-        }
-        pattern.push(ch);
-    }
-    pattern.push('%');
-    pattern
-}
-
-impl Store {
+impl SqliteStore {
     /// Counters for the dashboard overview. `today` is `YYYY-MM-DD`
     /// and `month` is `YYYY-MM` in device-clock local time; punch
     /// timestamps use the same clock, so prefix matching is correct.

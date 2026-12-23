@@ -1,4 +1,4 @@
-//! `zk-store`: SQLite persistence for zk-attendance-tool.
+//! `zk-store`: SQLite/PostgreSQL persistence for zk-attendance-tool.
 //!
 //! This crate is the persistence adapter of the workspace: it owns the
 //! schema, migrations and every SQL statement, and exposes a small
@@ -23,11 +23,11 @@ mod store;
 
 pub use error::{StoreError, StoreResult};
 pub use model::{
-    ApiKeyRecord, AttendanceFilter, AttendanceInsert, AuditEntry, DeviceStatus, DeviceStatusEvent,
-    DeviceUpsert, Employee, MonthlySummaryRow, OverviewStats, Role, Session, StoredAttendance,
-    StoredDevice, User,
+    ApiKeyRecord, AttendanceFilter, AttendanceInsert, AuditEntry, BackendKind, DeviceStatus,
+    DeviceStatusEvent, DeviceUpsert, Employee, MonthlySummaryRow, OverviewStats, Role, Session,
+    StoredAttendance, StoredDevice, User,
 };
-pub use store::{RestoreInfo, Store};
+pub use store::{parse_postgres_url, test_postgres_connection, RestoreInfo, Store};
 
 /// Current UTC time formatted as `YYYY-MM-DDTHH:MM:SSZ`, the timestamp
 /// format used for `created_at`-style columns in this crate.

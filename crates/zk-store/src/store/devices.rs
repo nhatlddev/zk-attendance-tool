@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Row};
 
-use super::Store;
+use super::sqlite::SqliteStore;
 use crate::error::StoreResult;
 use crate::model::{DeviceStatus, DeviceStatusEvent, DeviceUpsert, Employee, StoredDevice};
 use crate::now_utc;
@@ -33,7 +33,7 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|text| !text.is_empty())
 }
 
-impl Store {
+impl SqliteStore {
     /// Insert or refresh one device. `first_seen` is preserved from the
     /// earliest sighting, `last_seen` moves to now, and unknown fields
     /// (`None`/empty) keep their stored values.

@@ -2,7 +2,7 @@
 
 use rusqlite::{params, OptionalExtension, Row};
 
-use super::Store;
+use super::sqlite::SqliteStore;
 use crate::error::{conflict_or, StoreResult};
 use crate::model::{ApiKeyRecord, Role, Session, User};
 use crate::now_utc;
@@ -37,7 +37,7 @@ fn api_key_from_row(row: &Row<'_>) -> rusqlite::Result<ApiKeyRecord> {
 const USER_COLUMNS: &str = "id, username, password_hash, role, created_at, disabled";
 const API_KEY_COLUMNS: &str = "id, name, key_hash, role, created_at, last_used_at, revoked";
 
-impl Store {
+impl SqliteStore {
     // ---- users ----
 
     /// Number of accounts; zero means first-run setup is still pending.

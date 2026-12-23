@@ -398,6 +398,80 @@
         ],
         "type": "object"
       },
+      "DatabaseChoiceRequest": {
+        "properties": {
+          "backend": {
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "description": "SQLite file path (optional)",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "database": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "type": "string"
+          },
+          "sslmode": {
+            "enum": [
+              "disable",
+              "prefer",
+              "require"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend"
+        ],
+        "type": "object"
+      },
+      "DatabaseInfo": {
+        "properties": {
+          "backend": {
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "description": "env (locked) | config (wizard file) | default",
+            "enum": [
+              "env",
+              "config",
+              "default"
+            ],
+            "type": "string"
+          },
+          "locked": {
+            "description": "True when environment forces the database",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "backend",
+          "source",
+          "locked"
+        ],
+        "type": "object"
+      },
       "DeviceInfo": {
         "properties": {
           "device_time": {
@@ -820,6 +894,51 @@
         ],
         "type": "object"
       },
+      "SetupDatabaseResponse": {
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "backend": {
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
+            "type": "string"
+          },
+          "needs_setup": {
+            "description": "False when selected database already has accounts",
+            "type": "boolean"
+          },
+          "describe": {
+            "description": "Credential-free description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "backend",
+          "needs_setup",
+          "describe"
+        ],
+        "type": "object"
+      },
+      "SetupStatusResponse": {
+        "properties": {
+          "needs_setup": {
+            "description": "True while no account exists yet",
+            "type": "boolean"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseInfo"
+          }
+        },
+        "required": [
+          "needs_setup",
+          "database"
+        ],
+        "type": "object"
+      },
       "StatusHistoryResponse": {
         "properties": {
           "count": {
@@ -847,18 +966,6 @@
             "type": "integer"
           }
         },
-        "type": "object"
-      },
-      "SetupStatusResponse": {
-        "properties": {
-          "needs_setup": {
-            "description": "True while no account exists yet",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "needs_setup"
-        ],
         "type": "object"
       },
       "StatusResponse": {
@@ -1137,6 +1244,39 @@
         },
         "type": "object"
       },
+      "SystemInfoResponse": {
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "database_backend": {
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
+            "type": "string"
+          },
+          "database_source": {
+            "enum": [
+              "env",
+              "config",
+              "default"
+            ],
+            "type": "string"
+          },
+          "schema_version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "database_backend",
+          "database_source",
+          "schema_version"
+        ],
+        "type": "object"
+      },
       "User": {
         "properties": {
           "name": {
@@ -1213,6 +1353,16 @@
           },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available on PostgreSQL; use pg_dump/pg_restore"
           }
         },
         "security": [
@@ -1279,6 +1429,16 @@
           },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not available on PostgreSQL; use pg_dump/pg_restore"
           }
         },
         "security": [
@@ -1290,6 +1450,45 @@
           }
         ],
         "summary": "Restore database from backup file (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/system": {
+      "get": {
+        "description": "Admin only. Database backend/source for the dashboard; never contains credentials.",
+        "operationId": "systemInfo",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemInfoResponse"
+                }
+              }
+            },
+            "description": "System information"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "System information (admin)",
         "tags": [
           "admin"
         ]
@@ -1696,32 +1895,6 @@
         ]
       }
     },
-    "/api/v1/auth/setup-status": {
-      "get": {
-        "description": "Public. needs_setup is true while no account exists (including legacy-token-only deployments, where creating a real admin is still recommended); the dashboard shows its first-run setup wizard instead of the login form.",
-        "operationId": "setupStatus",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SetupStatusResponse"
-                }
-              }
-            },
-            "description": "Whether first-run setup is still needed"
-          },
-          "405": {
-            "$ref": "#/components/responses/MethodNotAllowed"
-          }
-        },
-        "security": [],
-        "summary": "Whether first-run setup is still needed",
-        "tags": [
-          "auth"
-        ]
-      }
-    },
     "/api/v1/auth/setup": {
       "post": {
         "description": "Works exactly once, while no account exists; afterwards 409. Password must be at least 8 characters.",
@@ -1758,6 +1931,32 @@
         },
         "security": [],
         "summary": "First-run setup: create the first admin (once only)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/setup-status": {
+      "get": {
+        "description": "Public. needs_setup is true while no account exists (including legacy-token-only deployments, where creating a real admin is still recommended); the dashboard shows its first-run setup wizard instead of the login form.",
+        "operationId": "setupStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatusResponse"
+                }
+              }
+            },
+            "description": "Whether first-run setup is still needed"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [],
+        "summary": "Whether first-run setup is still needed",
         "tags": [
           "auth"
         ]
@@ -2257,6 +2456,118 @@
         "summary": "Monthly attendance summary per employee (viewer and up)",
         "tags": [
           "reports"
+        ]
+      }
+    },
+    "/api/v1/setup/database": {
+      "post": {
+        "description": "Public only while no account exists; locked afterwards and when the environment forces the database (409). Connects + migrates the chosen database, switches the live server to it without restart, and persists the choice to the config file (zk-attendance.toml). Create the first admin afterwards via POST /api/v1/auth/setup.",
+        "operationId": "setupDatabase",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseChoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupDatabaseResponse"
+                }
+              }
+            },
+            "description": "Choice valid / selected"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid choice or connection failed"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Setup already complete or database locked by environment"
+          }
+        },
+        "security": [],
+        "summary": "Select the database (setup wizard)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/setup/database/test": {
+      "post": {
+        "description": "Public only while no account exists; locked afterwards and when the environment forces the database (409). Validates without persisting or switching. The password is never echoed or logged.",
+        "operationId": "setupDatabaseTest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseChoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupDatabaseResponse"
+                }
+              }
+            },
+            "description": "Choice valid / selected"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Invalid choice or connection failed"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Setup already complete or database locked by environment"
+          }
+        },
+        "security": [],
+        "summary": "Test a database choice (setup wizard)",
+        "tags": [
+          "auth"
         ]
       }
     },

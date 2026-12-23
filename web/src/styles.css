@@ -44,3 +44,7 @@ body { overflow: hidden; }
 .login-wrap { height: 100dvh; min-height: 0; overflow-y: auto; }
 .setup-card { width: min(680px, 100%); }
 .setup-steps { margin-bottom: 28px; }
+/* Database choice radio cards in the setup wizard. */
+.db-option { border: 1px solid rgba(127,127,127,.35); border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .2s, background .2s; }
+.db-option:hover { border-color: rgba(22,104,220,.6); }
+.db-option-selected { border-color: #1668dc; background: rgba(22,104,220,.06); }

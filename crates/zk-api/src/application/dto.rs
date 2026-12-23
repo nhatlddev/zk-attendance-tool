@@ -71,11 +71,59 @@ pub struct CredentialsRequest {
     pub password: String,
 }
 
+/// Database choice summary (never carries credentials).
+#[derive(Debug, Serialize)]
+pub struct DatabaseInfoDto {
+    pub backend: zk_store::BackendKind,
+    pub source: crate::config::DatabaseSource,
+    /// True when the environment forces the database; the wizard
+    /// shows it preselected and cannot change it.
+    pub locked: bool,
+}
+
 /// `GET /api/v1/auth/setup-status` response: whether the first-run
-/// setup wizard should be shown (no account exists yet).
+/// setup wizard should be shown (no account exists yet), plus the
+/// current database choice for the wizard's database step.
 #[derive(Debug, Serialize)]
 pub struct SetupStatusResponse {
     pub needs_setup: bool,
+    pub database: DatabaseInfoDto,
+}
+
+/// Wizard database choice: `POST /api/v1/setup/database[/test]` body.
+/// SQLite uses `path` (optional); PostgreSQL uses the connection
+/// fields. The password is never echoed back or logged.
+#[derive(Debug, Deserialize)]
+pub struct DatabaseChoiceRequest {
+    pub backend: String,
+    pub path: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub database: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub sslmode: Option<String>,
+}
+
+/// `POST /api/v1/setup/database[/test]` response.
+#[derive(Debug, Serialize)]
+pub struct SetupDatabaseResponse {
+    pub status: &'static str,
+    pub backend: zk_store::BackendKind,
+    /// False when the selected database already has accounts (the
+    /// wizard then sends the user to login).
+    pub needs_setup: bool,
+    /// Credential-free description, e.g. `postgres host:5432/db`.
+    pub describe: String,
+}
+
+/// `GET /api/v1/admin/system` response (admin only).
+#[derive(Debug, Serialize)]
+pub struct SystemInfoResponse {
+    pub version: &'static str,
+    pub database_backend: zk_store::BackendKind,
+    pub database_source: crate::config::DatabaseSource,
+    pub schema_version: i64,
 }
 
 /// Public view of one login account (never carries the password hash).

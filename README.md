@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-%E2%89%A51.85-orange.svg)](https://www.rust-lang.org/)
 
-An open-source, self-hosted attendance platform for ZKTeco terminals over LAN (TCP/UDP port 4370): a cross-platform desktop app (Rust + egui/eframe) plus an HTTP API server (`zk-api`, axum + SQLite) with login, roles, API keys, persistent attendance data and an audit log — one binary, no cloud, no external database.
+An open-source, self-hosted attendance platform for ZKTeco terminals over LAN (TCP/UDP port 4370): a cross-platform desktop app (Rust + egui/eframe) plus an HTTP API server (`zk-api`, axum) with login, roles, API keys, persistent attendance data and an audit log — one binary, no cloud. Database is your choice at first-run setup: embedded SQLite (default, zero config) or PostgreSQL.
 
 See [docs/roadmap.md](docs/roadmap.md) for the vision and phased plan, [docs/architecture.md](docs/architecture.md) for the crate/layer map, [docs/user-guide.md](docs/user-guide.md) for the dashboard walkthrough (tiếng Việt + English), and [docs/deployment.md](docs/deployment.md) for LAN deployment (Docker / Windows service / systemd / reverse proxy).
 
@@ -80,7 +80,7 @@ reporting, [CHANGELOG.md](CHANGELOG.md) for release notes, and
 - **Export** — CSV (UTF-8 BOM, Excel-friendly) and `.log` (plain text).
 - **Cache** — Auto-save/load `state.json` (devices, records, user names, logs, settings); retention limits 800 k records / 5 k log lines; background writer thread avoids UI jank.
 - **UI** — 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark / System theme; scalable font 0.80–1.60; persistent settings.
-- **API Server + Dashboard** — `zk-api`: embedded React + Ant Design web dashboard at `/` (source in `web/`) (overview, devices, live trace, attendance explorer with monthly summaries, Excel/CSV export, employee directory, admin screens) plus username/password login (Argon2) with admin/viewer roles, API keys, SQLite persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
+- **API Server + Dashboard** — `zk-api`: embedded React + Ant Design web dashboard at `/` (source in `web/`) (overview, devices, live trace, attendance explorer with monthly summaries, Excel/CSV export, employee directory, admin screens) plus username/password login (Argon2) with admin/viewer roles, API keys, SQLite or PostgreSQL persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
 
 ## Architecture
 
@@ -91,7 +91,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  ├─ zk-core/   # domain layer — NO GUI dependency
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
 │  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
-│  ├─ zk-store/  # SQLite persistence (repository API, migrations, reports, 11 tests)
+│  ├─ zk-store/  # SQLite/PostgreSQL persistence (repository API, migrations, reports)
 │  │   model.rs  · error.rs  · migrations.rs  · store/
 │  ├─ zk-api/    # HTTP API server + dashboard, axum + auth (lib `zk_api` + bin `zk-api`, 59 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
@@ -128,7 +128,11 @@ Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan d
 `zk-api` is an axum/tokio HTTP/JSON server over `zk-core` for tracing
 attendance and integrating with HR / payroll software. It persists
 devices, employees and attendance records in SQLite (bundled — no
-system database needed), with login, roles, API keys and an audit log.
+system database needed) or PostgreSQL, with login, roles, API keys and
+an audit log. The first-run setup wizard asks which database to use
+(SQLite default, or PostgreSQL with a connection test); the choice is
+saved to `zk-attendance.toml` next to the working directory.
+Environment variables override it for Docker/headless deployments.
 
 ```powershell
 cargo run -p zk-api            # listens on http://127.0.0.1:8787
@@ -148,7 +152,9 @@ variables:
 | `ZK_API_TOKEN` | *(unset)* | Legacy admin API key: requests carrying it in `X-Api-Key` authenticate as admin. Optional once accounts exist. |
 | `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
 | `ZK_API_DOCS` | `on` | Embedded docs/test page at `/docs` + OpenAPI spec at `/openapi.json`. Set to `off` to disable both (the dashboard at `/` always stays on). |
-| `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file (users, sessions, API keys, devices, employees, records, audit log). |
+| `ZK_DB_PATH` | *(unset)* | Force SQLite at this file path (overrides the wizard/config file). |
+| `ZK_DATABASE_URL` | *(unset)* | Force PostgreSQL: `postgres://user:password@host:5432/dbname` (add `?sslmode=require` for TLS). Overrides the wizard/config file; setting both database variables is an error. |
+| `ZK_CONFIG_PATH` | `./zk-attendance.toml` | Setup-wizard config file holding the database choice (contains the PostgreSQL password — keep it private, never commit it). |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run bootstrap: when both are set and no account exists, this admin is created at startup. |
 | `ZK_SYNC_INTERVAL_SECS` | *(unset)* | Scheduled background sync of known devices, in seconds. |
 | `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Signed (HMAC-SHA256) webhook POSTs for new punches. |
@@ -201,7 +207,8 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 | `GET /api/v1/devices/sync/status` | viewer+ | Background-sync config + per-device sync state |
 | `GET /api/v1/stored/devices/{ip}/status-history?port=&limit=&offset=` | viewer+ | Online/offline transition history |
 | `GET /api/v1/audit-log?limit=&offset=` | admin | Audit log, newest first |
-| `GET /api/v1/admin/backup` | admin | Download a consistent SQLite backup snapshot |
+| `GET /api/v1/admin/system` | admin | Version + database backend/source + schema version |
+| `GET /api/v1/admin/backup` | admin | Download a consistent SQLite backup snapshot (501 on PostgreSQL — use pg_dump) |
 | `POST /api/v1/admin/restore?confirm=true` | admin | Restore the database from an uploaded backup (replaces current data) |
 
 Use the dashboard at `http://127.0.0.1:8787/`, try endpoints from the browser at `http://127.0.0.1:8787/docs`, or with curl:

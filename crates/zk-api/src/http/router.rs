@@ -23,13 +23,14 @@ use axum::routing::any;
 use axum::Router;
 
 use super::handlers;
-use crate::application::{AuthService, DeviceService};
+use crate::application::{AuthService, DeviceService, SetupService};
 
 /// Shared state handed to every handler.
 #[derive(Clone)]
 pub struct AppState {
     pub devices: Arc<DeviceService>,
     pub auth: Arc<AuthService>,
+    pub setup: Arc<SetupService>,
     /// Serve `/docs` + `/openapi.json`. The dashboard at `/` is
     /// always served regardless of this flag.
     pub docs_enabled: bool,
@@ -55,6 +56,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/assets/{*path}", any(handlers::web_asset))
         // Public auth entry points.
         .route("/api/v1/auth/setup-status", any(handlers::setup_status))
+        .route(
+            "/api/v1/setup/database/test",
+            any(handlers::setup_database_test),
+        )
+        .route("/api/v1/setup/database", any(handlers::setup_database))
         .route("/api/v1/auth/setup", any(handlers::setup))
         .route("/api/v1/auth/login", any(handlers::login))
         // Authenticated endpoints (role rules live in the handlers).
@@ -92,6 +98,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/export/attendance.xlsx",
             any(handlers::export_attendance),
         )
+        .route("/api/v1/admin/system", any(handlers::system_info))
         .route("/api/v1/admin/backup", any(handlers::backup))
         .route(
             "/api/v1/admin/restore",

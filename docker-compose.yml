@@ -10,6 +10,12 @@
 #   4. Remove the ZK_ADMIN_* lines again (the account now exists).
 #
 # Full guide: docs/deployment.md. The desktop GUI is not in the image.
+#
+# PostgreSQL instead of SQLite:
+#   ZK_DATABASE_URL=postgres://zk:zk-change-me@postgres:5432/zk_attendance?sslmode=disable \
+#     docker compose --profile postgres up -d --build
+# (change the password in both places; the wizard then shows the
+# database as locked by environment.)
 
 services:
   zk-api:
@@ -21,9 +27,15 @@ services:
       # Dashboard + API. Restrict to localhost instead by using
       # "127.0.0.1:8787:8787" if you put a reverse proxy in front.
       - "8787:8787"
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
     environment:
       ZK_API_BIND: "0.0.0.0:8787"
-      ZK_DB_PATH: "/data/zk-attendance.db"
+      # Empty = SQLite on the zk-data volume (default). Set via the
+      # shell/.env together with --profile postgres for PostgreSQL.
+      ZK_DATABASE_URL: "${ZK_DATABASE_URL:-}"
       # --- first-run admin bootstrap (set once, then remove) ---
       # ZK_ADMIN_USERNAME: "admin"
       # ZK_ADMIN_PASSWORD: "change-me-to-a-strong-password"
@@ -46,5 +58,23 @@ services:
       start_period: 10s
       retries: 3
 
+  postgres:
+    image: postgres:16
+    container_name: zk-attendance-postgres
+    restart: unless-stopped
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: zk
+      POSTGRES_PASSWORD: zk-change-me
+      POSTGRES_DB: zk_attendance
+    volumes:
+      - zk-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zk -d zk_attendance"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   zk-data:
+  zk-pgdata:

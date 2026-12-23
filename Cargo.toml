@@ -16,6 +16,12 @@ argon2 = "0.5"
 axum = "0.8"
 getrandom = "0.3"
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+# Optional PostgreSQL backend (ZK_DATABASE_URL). Synchronous client +
+# r2d2 pool so the Store API stays sync; rustls/ring TLS (no OpenSSL,
+# Windows builds stay tooling-free), webpki roots for sslmode=require.
+postgres = "0.19"
+r2d2_postgres = "0.18"
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring", "webpki-roots"] }
 # Excel export; 0.90 is the newest line with MSRV <= 1.85, pure Rust
 # (no system libraries) so Windows builds stay tooling-free.
 rust_xlsxwriter = "0.90"

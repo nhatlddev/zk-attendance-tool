@@ -1,4 +1,12 @@
-import type { Role } from '../auth/types';
+import type { DatabaseBackend, DatabaseSource, Role } from '../auth/types';
+
+/** GET /api/v1/admin/system: version + active database backend. */
+export interface SystemInfo {
+  version: string;
+  database_backend: DatabaseBackend;
+  database_source: DatabaseSource;
+  schema_version: number;
+}
 
 export interface ApiKey {
   id: number;
