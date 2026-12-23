@@ -39,6 +39,8 @@ The workspace is layered; please keep it that way
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets
 cargo test -p zk-api -p zk-core -p zk-store
+# frontend changes (see web/README.md for the architecture):
+cd web && npm run lint && npm test && npm run check-i18n && npm run build
 ```
 
 - Add tests with behavior changes. Existing patterns: stub

@@ -1,0 +1,1 @@
+import{j as t}from"./index.js";import{L as o}from"./LiveFeed.js";import"./PageHeader.js";import"./Input.js";import"./hooks2.js";import"./useMutation.js";import"./hooks.js";import"./index2.js";import"./index4.js";function x({initialIp:r=""}){return t.jsx(o,{initialIp:r})}export{x as default};
