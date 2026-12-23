@@ -67,6 +67,9 @@
   button.primary:hover:not(:disabled) { background:var(--accent-dark); }
   button:disabled { opacity:.55; cursor:wait; }
   .hint { color:var(--muted); font-size:13px; }
+  .account-status { font-size:13.5px; margin-bottom:10px; }
+  .account-error { color:var(--err); font-size:13px; margin-top:8px; min-height:1em; }
+  .side-block .field { margin-bottom:10px; }
   .label { font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
     color:var(--muted); margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; }
   .label button { padding:3px 10px; font-size:12px; }
@@ -113,6 +116,25 @@
     <div><span data-i18n="baseUrl"></span>: <code id="base-url">…</code></div>
     <div style="margin-top:8px"><span class="dot" id="health-dot"></span><span id="health-text"></span></div>
     <div style="margin-top:8px"><a href="/openapi.json">OpenAPI (openapi.json)</a></div>
+  </div>
+  <div class="side-block" id="account-block">
+    <div class="label" data-i18n="account"></div>
+    <div class="account-status" id="account-status"></div>
+    <div class="field">
+      <label for="login-username" data-i18n="username"></label>
+      <input id="login-username" type="text" autocomplete="username">
+    </div>
+    <div class="field">
+      <label for="login-password" data-i18n="password"></label>
+      <input id="login-password" type="password" autocomplete="current-password">
+    </div>
+    <div class="actions">
+      <button id="login-btn" class="primary" type="button" data-i18n="login"></button>
+      <button id="setup-btn" type="button" data-i18n="setupAdmin"></button>
+      <button id="logout-btn" type="button" data-i18n="logout" style="display:none"></button>
+    </div>
+    <p class="hint" data-i18n="accountHint"></p>
+    <div class="account-error" id="account-error"></div>
   </div>
   <div class="side-block">
     <div class="field">
@@ -360,6 +382,15 @@ const I18N = {
   "en": {
     "apiKeyHint": "Paste an API key (<code>zk_…</code>) or the legacy <code>ZK_API_TOKEN</code>. Kept in this tab's <code>sessionStorage</code>, sent as the <code>X-Api-Key</code> header, never in the URL. Login session tokens are sent as <code>Authorization: Bearer</code> instead.",
     "apiKeyPlaceholder": "Leave empty if no token is set",
+    "account": "Account",
+    "username": "Username",
+    "password": "Password",
+    "login": "Log in",
+    "setupAdmin": "Create first admin",
+    "logout": "Log out",
+    "notLoggedIn": "Not logged in",
+    "loggedInAs": "Logged in as {user} ({role})",
+    "accountHint": "First run: fill in a username/password and choose “Create first admin”. Afterwards, log in here; the session token stays in this tab's sessionStorage.",
     "att_from": "Start date, <code>YYYY-MM-DD</code> (whole day) or <code>YYYY-MM-DD HH:MM:SS</code>. Empty = from the beginning.",
     "att_hint": "Devices with many records can take a while.",
     "att_ip": "IPv4 address of the terminal.",
@@ -483,6 +514,15 @@ const I18N = {
   "vi": {
     "apiKeyHint": "Dán API key (<code>zk_…</code>) hoặc <code>ZK_API_TOKEN</code> cũ. Key chỉ lưu trong <code>sessionStorage</code> của tab này, gửi qua header <code>X-Api-Key</code>, không bao giờ nằm trên URL. Token đăng nhập gửi qua <code>Authorization: Bearer</code>.",
     "apiKeyPlaceholder": "Để trống nếu không đặt token",
+    "account": "Tài khoản",
+    "username": "Tên đăng nhập",
+    "password": "Mật khẩu",
+    "login": "Đăng nhập",
+    "setupAdmin": "Tạo admin đầu tiên",
+    "logout": "Đăng xuất",
+    "notLoggedIn": "Chưa đăng nhập",
+    "loggedInAs": "Đã đăng nhập: {user} ({role})",
+    "accountHint": "Lần đầu chạy: nhập tên đăng nhập/mật khẩu rồi bấm “Tạo admin đầu tiên”. Sau đó đăng nhập tại đây; token phiên chỉ lưu trong sessionStorage của tab này.",
     "att_from": "Từ ngày, dạng <code>YYYY-MM-DD</code> (cả ngày) hoặc <code>YYYY-MM-DD HH:MM:SS</code>. Bỏ trống = từ đầu.",
     "att_hint": "Máy nhiều record có thể tải lâu.",
     "att_ip": "Địa chỉ IPv4 của máy chấm công.",
@@ -606,6 +646,15 @@ const I18N = {
   "zh-CN": {
     "apiKeyHint": "粘贴 API 密钥（<code>zk_…</code>）或旧版 <code>ZK_API_TOKEN</code>。密钥只保存在本标签页的 <code>sessionStorage</code> 中，通过 <code>X-Api-Key</code> 请求头发送，绝不出现在 URL 里。登录会话令牌通过 <code>Authorization: Bearer</code> 发送。",
     "apiKeyPlaceholder": "未设置令牌时留空",
+    "account": "账户",
+    "username": "用户名",
+    "password": "密码",
+    "login": "登录",
+    "setupAdmin": "创建首个管理员",
+    "logout": "退出登录",
+    "notLoggedIn": "未登录",
+    "loggedInAs": "已登录：{user}（{role}）",
+    "accountHint": "首次运行：填写用户名/密码并点击“创建首个管理员”。之后在此登录；会话令牌只保存在本标签页的 sessionStorage 中。",
     "att_from": "起始日期，<code>YYYY-MM-DD</code>（整天）或 <code>YYYY-MM-DD HH:MM:SS</code>。留空 = 从最早开始。",
     "att_hint": "记录很多的设备可能需要较久。",
     "att_ip": "终端的 IPv4 地址。",
@@ -729,6 +778,15 @@ const I18N = {
   "zh-TW": {
     "apiKeyHint": "貼上 API 金鑰（<code>zk_…</code>）或舊版 <code>ZK_API_TOKEN</code>。金鑰只保存在本分頁的 <code>sessionStorage</code> 中，透過 <code>X-Api-Key</code> 請求標頭傳送，絕不出现在 URL 裡。登入工作階段權杖透過 <code>Authorization: Bearer</code> 傳送。",
     "apiKeyPlaceholder": "未設定權杖時留空",
+    "account": "帳戶",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "login": "登入",
+    "setupAdmin": "建立首位管理員",
+    "logout": "登出",
+    "notLoggedIn": "未登入",
+    "loggedInAs": "已登入：{user}（{role}）",
+    "accountHint": "首次執行：填寫使用者名稱/密碼並點擊“建立首位管理員”。之後在此登入；工作階段權杖只保存在本分頁的 sessionStorage 中。",
     "att_from": "起始日期，<code>YYYY-MM-DD</code>（整天）或 <code>YYYY-MM-DD HH:MM:SS</code>。留空 = 從最早開始。",
     "att_hint": "記錄很多的裝置可能需要較久。",
     "att_ip": "終端的 IPv4 位址。",
@@ -903,6 +961,7 @@ function applyLang(next) {
   document.querySelectorAll("#langs button").forEach((b) =>
     b.classList.toggle("active", b.dataset.lang === lang));
   renderHealth();
+  if (typeof renderAccount === "function") renderAccount();
 }
 document.querySelectorAll("#langs button").forEach((b) =>
   b.addEventListener("click", () => applyLang(b.dataset.lang)));
@@ -914,9 +973,12 @@ keyInput.addEventListener("input", () => {
   document.querySelectorAll("[data-endpoint]").forEach(updateCurl);
 });
 function apiKey() { return keyInput.value.trim(); }
+let sessionToken = sessionStorage.getItem("zk-session-token") || "";
 function authHeaders() {
-  const key = apiKey();
-  return key ? { "X-Api-Key": key } : {};
+  const headers = {};
+  if (apiKey()) headers["X-Api-Key"] = apiKey();
+  if (sessionToken) headers["Authorization"] = "Bearer " + sessionToken;
+  return headers;
 }
 
 function buildRequest(card) {
@@ -951,6 +1013,7 @@ function curlCommand(req, maskKey) {
   if (req.method !== "GET") parts.push("-X " + req.method);
   parts.push('"' + base + req.path + '"');
   if (apiKey()) parts.push('-H "X-Api-Key: ' + (maskKey ? "••••••••" : apiKey()) + '"');
+  if (sessionToken) parts.push('-H "Authorization: Bearer ' + (maskKey ? "••••••••" : sessionToken) + '"');
   if (req.body) {
     parts.push('-H "Content-Type: application/json"');
     parts.push("-d '" + JSON.stringify(req.body) + "'");
@@ -1022,6 +1085,81 @@ async function run(card) {
   }
 }
 
+
+let meState = null; // {user, role} when logged in via session
+function renderAccount() {
+  const status = document.getElementById("account-status");
+  status.textContent = meState
+    ? t("loggedInAs", { user: meState.user, role: meState.role })
+    : t("notLoggedIn");
+  document.getElementById("logout-btn").style.display = meState ? "" : "none";
+  document.getElementById("login-btn").style.display = meState ? "none" : "";
+  document.getElementById("setup-btn").style.display = meState ? "none" : "";
+}
+function accountError(msg) {
+  document.getElementById("account-error").textContent = msg || "";
+}
+async function refreshMe() {
+  if (!sessionToken) { meState = null; renderAccount(); return; }
+  try {
+    const res = await fetch("/api/v1/auth/me", { headers: authHeaders() });
+    if (res.ok) {
+      const me = await res.json();
+      meState = { user: (me.user && me.user.username) || me.actor, role: me.role };
+    } else {
+      sessionToken = "";
+      sessionStorage.removeItem("zk-session-token");
+      meState = null;
+    }
+  } catch (e) { meState = null; }
+  renderAccount();
+}
+async function doAuth(path) {
+  accountError("");
+  const username = document.getElementById("login-username").value.trim();
+  const password = document.getElementById("login-password").value;
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      accountError(data.error || (res.status + " " + res.statusText));
+      return;
+    }
+    sessionToken = data.token;
+    sessionStorage.setItem("zk-session-token", sessionToken);
+    document.getElementById("login-password").value = "";
+    await refreshMe();
+    document.querySelectorAll("[data-endpoint]").forEach(updateCurl);
+    checkHealth();
+  } catch (err) {
+    accountError(String(err));
+  }
+}
+async function doLogout() {
+  try {
+    await fetch("/api/v1/auth/logout", { method: "POST", headers: authHeaders() });
+  } catch (e) { /* clear locally regardless */ }
+  sessionToken = "";
+  sessionStorage.removeItem("zk-session-token");
+  meState = null;
+  accountError("");
+  renderAccount();
+  document.querySelectorAll("[data-endpoint]").forEach(updateCurl);
+  checkHealth();
+}
+document.getElementById("login-btn").addEventListener("click",
+  () => doAuth("/api/v1/auth/login"));
+document.getElementById("setup-btn").addEventListener("click",
+  () => doAuth("/api/v1/auth/setup"));
+document.getElementById("logout-btn").addEventListener("click", doLogout);
+document.getElementById("login-password").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") doAuth("/api/v1/auth/login");
+});
+
 async function checkHealth() {
   try {
     const res = await fetch("/health", { headers: authHeaders() });
@@ -1073,6 +1211,7 @@ const observer = new IntersectionObserver((entries) => {
 document.querySelectorAll("main section[id]").forEach((s) => observer.observe(s));
 
 applyLang(lang);
+refreshMe();
 checkHealth();
 </script>
 </body>

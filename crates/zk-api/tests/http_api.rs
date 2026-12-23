@@ -392,6 +392,22 @@ async fn docs_page_is_self_contained_html() {
             "docs TOC missing link {anchor}"
         );
     }
+    // Sidebar account block: username/password login + first-admin
+    // setup + logout, so users are not stuck at 401 with only an
+    // X-Api-Key box.
+    for marker in [
+        "login-username",
+        "login-password",
+        "login-btn",
+        "setup-btn",
+        "logout-btn",
+        "account-status",
+        "/api/v1/auth/logout",
+        "/api/v1/auth/me",
+        "zk-session-token",
+    ] {
+        assert!(html.contains(marker), "docs page missing {marker}");
+    }
     // Multilingual switcher: vi / en / zh-CN / zh-TW.
     for lang in ["vi", "en", "zh-CN", "zh-TW"] {
         assert!(
