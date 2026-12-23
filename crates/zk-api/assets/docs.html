@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zk-api — Tài liệu &amp; thử API</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --border: #dde1e7; --text: #1c2430;
+    --muted: #5b6675; --accent: #1668dc; --accent-dark: #0f52b4;
+    --get: #0e7c4a; --post: #b25e09; --ok: #0e7c4a; --err: #c0362c;
+    --code-bg: #0f1722; --code-text: #d7e3f4; --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  header {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 20px 0 16px;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+  h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -.01em; }
+  h1 .ver { color: var(--muted); font-size: 14px; font-weight: 500; }
+  .subtitle { margin: 0 0 14px; color: var(--muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; font-size: 14px; }
+  .meta code { background: #eef1f5; padding: 2px 7px; border-radius: 6px; font-size: 13px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+         background: #b8c0cb; margin-right: 6px; vertical-align: 1px; }
+  .dot.ok { background: var(--ok); } .dot.err { background: var(--err); }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  main { padding: 22px 0 48px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px;
+  }
+  .card h2 { margin: 0 0 6px; font-size: 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .method {
+    font: 700 12px/1 ui-monospace, Consolas, monospace; color: #fff;
+    padding: 4px 8px; border-radius: 6px; letter-spacing: .04em;
+  }
+  .method.get { background: var(--get); } .method.post { background: var(--post); }
+  .path { font: 600 15px ui-monospace, Consolas, monospace; }
+  .desc { margin: 0 0 14px; color: var(--muted); }
+  .fields { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .field label .req { color: var(--err); }
+  .field input {
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+    font: 14px ui-monospace, Consolas, monospace; min-width: 170px; background: #fff; color: var(--text);
+  }
+  .field input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+  .field input.small { min-width: 100px; width: 110px; }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button {
+    border: 1px solid var(--border); background: #fff; color: var(--text);
+    border-radius: 8px; padding: 8px 16px; font: 600 14px inherit; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: #b8c0cb; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-dark); }
+  button:disabled { opacity: .55; cursor: wait; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .curl { margin-top: 14px; }
+  .curl .label, .resp .label {
+    font-size: 12px; font-weight: 700; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 6px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .curl .label button, .resp .label button { padding: 3px 10px; font-size: 12px; }
+  pre {
+    margin: 0; background: var(--code-bg); color: var(--code-text);
+    border-radius: 8px; padding: 12px 14px; overflow: auto;
+    font: 13px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+  }
+  .resp { margin-top: 14px; display: none; }
+  .resp.show { display: block; }
+  .badge { font: 700 12px ui-monospace, Consolas, monospace; padding: 3px 8px; border-radius: 6px; color: #fff; }
+  .badge.ok { background: var(--ok); } .badge.err { background: var(--err); }
+  .elapsed { color: var(--muted); font-size: 13px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+  .auth-grid { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  footer { color: var(--muted); font-size: 13px; padding-bottom: 36px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>zk-api <span class="ver">API v1 · ZKTeco attendance</span></h1>
+    <p class="subtitle">Tài liệu và trang thử API ngay trong project — không cần Postman, không tải gì từ Internet.</p>
+    <div class="meta">
+      <span>Base URL: <code id="base-url">…</code></span>
+      <span><span class="dot" id="health-dot"></span><span id="health-text">Đang kiểm tra /health…</span></span>
+      <span><a href="/openapi.json">OpenAPI spec (openapi.json)</a></span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="card">
+    <h2>Xác thực — X-Api-Key</h2>
+    <p class="desc">Chỉ cần nhập khi server chạy với biến môi trường <code>ZK_API_TOKEN</code>.
+      Key chỉ lưu trong <code>sessionStorage</code> của tab này và gửi qua header, không bao giờ nằm trên URL.</p>
+    <div class="auth-grid">
+      <div class="field">
+        <label for="api-key">X-Api-Key</label>
+        <input id="api-key" type="password" autocomplete="off" placeholder="Để trống nếu không đặt token" style="min-width:280px">
+      </div>
+      <button id="check-health" type="button">Kiểm tra kết nối</button>
+      <span class="hint" id="auth-hint"></span>
+    </div>
+  </section>
+
+  <section class="card" data-endpoint="health">
+    <h2><span class="method get">GET</span><span class="path">/health</span></h2>
+    <p class="desc">Kiểm tra server còn sống và xem phiên bản. Không chạm vào máy chấm công.</p>
+    <div class="actions"><button class="primary try" type="button">Thử ngay</button></div>
+    <div class="curl"><div class="label"><span>curl</span><button class="copy-curl" type="button">Copy</button></div><pre class="curl-text"></pre></div>
+    <div class="resp"><div class="label"><span class="resp-title">Kết quả</span><button class="copy-resp" type="button">Copy JSON</button></div><pre class="resp-text"></pre></div>
+  </section>
+
+  <section class="card" data-endpoint="probe">
+    <h2><span class="method post">POST</span><span class="path">/api/v1/devices/probe</span></h2>
+    <p class="desc">Đọc thông tin một máy chấm công (tên, serial, firmware, số user/record) kèm danh sách user trên máy.</p>
+    <div class="fields">
+      <div class="field"><label>ip <span class="req">*</span></label><input name="ip" value="192.168.1.201" spellcheck="false"></div>
+      <div class="field"><label>port</label><input name="port" class="small" type="number" min="1" max="65535" value="4370"></div>
+    </div>
+    <div class="actions"><button class="primary try" type="button">Thử ngay</button><span class="hint">Máy không trả lời có thể mất vài giây.</span></div>
+    <div class="curl"><div class="label"><span>curl</span><button class="copy-curl" type="button">Copy</button></div><pre class="curl-text"></pre></div>
+    <div class="resp"><div class="label"><span class="resp-title">Kết quả</span><button class="copy-resp" type="button">Copy JSON</button></div><pre class="resp-text"></pre></div>
+  </section>
+
+  <section class="card" data-endpoint="devices">
+    <h2><span class="method get">GET</span><span class="path">/api/v1/devices</span></h2>
+    <p class="desc">Quét một dải mạng tìm máy chấm công đang trả lời. Hỗ trợ CIDR, khoảng IP hoặc danh sách cách nhau bằng dấu phẩy; tối đa 4.096 host mỗi lần quét.</p>
+    <div class="fields">
+      <div class="field"><label>range</label><input name="range" value="172.16.1.0/24" spellcheck="false"></div>
+      <div class="field"><label>port</label><input name="port" class="small" type="number" min="1" max="65535" value="4370"></div>
+    </div>
+    <div class="actions"><button class="primary try" type="button">Thử ngay</button><span class="hint">Quét /24 thường mất vài giây đến vài chục giây.</span></div>
+    <div class="curl"><div class="label"><span>curl</span><button class="copy-curl" type="button">Copy</button></div><pre class="curl-text"></pre></div>
+    <div class="resp"><div class="label"><span class="resp-title">Kết quả</span><button class="copy-resp" type="button">Copy JSON</button></div><pre class="resp-text"></pre></div>
+  </section>
+
+  <section class="card" data-endpoint="attendance">
+    <h2><span class="method get">GET</span><span class="path">/api/v1/attendance</span></h2>
+    <p class="desc">Tải lịch sử chấm công của một máy, lọc theo ngày. Để trống <code>from</code>/<code>to</code> để lấy toàn bộ.</p>
+    <div class="fields">
+      <div class="field"><label>ip <span class="req">*</span></label><input name="ip" value="192.168.1.201" spellcheck="false"></div>
+      <div class="field"><label>port</label><input name="port" class="small" type="number" min="1" max="65535" value="4370"></div>
+      <div class="field"><label>from</label><input name="from" type="date"></div>
+      <div class="field"><label>to</label><input name="to" type="date"></div>
+    </div>
+    <div class="actions"><button class="primary try" type="button">Thử ngay</button><span class="hint">Máy nhiều record có thể tải lâu.</span></div>
+    <div class="curl"><div class="label"><span>curl</span><button class="copy-curl" type="button">Copy</button></div><pre class="curl-text"></pre></div>
+    <div class="resp"><div class="label"><span class="resp-title">Kết quả</span><button class="copy-resp" type="button">Copy JSON</button></div><pre class="resp-text"></pre></div>
+  </section>
+</main>
+
+<footer class="wrap">
+  Lỗi trả về dạng <code>{"error": "…"}</code> kèm mã HTTP: 400 dữ liệu sai · 401 thiếu/sai API key ·
+  404 đường dẫn không tồn tại · 405 sai method · 502 máy lỗi · 504 máy quá thời gian chờ.
+  Tắt trang này bằng biến môi trường <code>ZK_API_DOCS=off</code>.
+</footer>
+
+<script>
+"use strict";
+const base = location.origin;
+document.getElementById("base-url").textContent = base;
+
+const keyInput = document.getElementById("api-key");
+keyInput.value = sessionStorage.getItem("zk-api-key") || "";
+keyInput.addEventListener("input", () => {
+  sessionStorage.setItem("zk-api-key", keyInput.value);
+  document.querySelectorAll("[data-endpoint]").forEach(updateCurl);
+});
+function apiKey() { return keyInput.value.trim(); }
+function authHeaders() {
+  const key = apiKey();
+  return key ? { "X-Api-Key": key } : {};
+}
+
+// Build the request (method, path, body) for one endpoint card from its inputs.
+function buildRequest(card) {
+  const kind = card.dataset.endpoint;
+  const val = (name) => {
+    const el = card.querySelector('[name="' + name + '"]');
+    return el ? el.value.trim() : "";
+  };
+  if (kind === "health") return { method: "GET", path: "/health" };
+  if (kind === "probe") {
+    const body = { ip: val("ip") };
+    if (val("port")) body.port = Number(val("port"));
+    return { method: "POST", path: "/api/v1/devices/probe", body };
+  }
+  const params = new URLSearchParams();
+  if (kind === "devices") {
+    if (val("range")) params.set("range", val("range"));
+    if (val("port")) params.set("port", val("port"));
+    const q = params.toString();
+    return { method: "GET", path: "/api/v1/devices" + (q ? "?" + q : "") };
+  }
+  // attendance
+  if (val("ip")) params.set("ip", val("ip"));
+  if (val("port")) params.set("port", val("port"));
+  if (val("from")) params.set("from", val("from"));
+  if (val("to")) params.set("to", val("to"));
+  const q = params.toString();
+  return { method: "GET", path: "/api/v1/attendance" + (q ? "?" + q : "") };
+}
+
+function curlCommand(req, maskKey) {
+  const parts = ["curl"];
+  if (req.method !== "GET") parts.push("-X " + req.method);
+  parts.push('"' + base + req.path + '"');
+  if (apiKey()) {
+    parts.push('-H "X-Api-Key: ' + (maskKey ? "••••••••" : apiKey()) + '"');
+  }
+  if (req.body) {
+    parts.push('-H "Content-Type: application/json"');
+    parts.push("-d '" + JSON.stringify(req.body) + "'");
+  }
+  return parts.join(" \\\n  ");
+}
+
+function updateCurl(card) {
+  const req = buildRequest(card);
+  card.querySelector(".curl-text").textContent = curlCommand(req, true);
+  card.dataset.curl = curlCommand(req, false);
+}
+
+async function run(card) {
+  const req = buildRequest(card);
+  const button = card.querySelector(".try");
+  const resp = card.querySelector(".resp");
+  const title = card.querySelector(".resp-title");
+  const text = card.querySelector(".resp-text");
+  resp.classList.add("show");
+  button.disabled = true;
+  const started = performance.now();
+  const timer = setInterval(() => {
+    const s = ((performance.now() - started) / 1000).toFixed(1);
+    button.textContent = "Đang chạy… " + s + "s";
+    title.textContent = "Đang chờ phản hồi… " + s + "s";
+  }, 100);
+  title.textContent = "Đang chờ phản hồi…";
+  text.textContent = "";
+  try {
+    const headers = Object.assign({}, authHeaders());
+    const init = { method: req.method, headers };
+    if (req.body) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(req.body);
+    }
+    const res = await fetch(req.path, init);
+    const raw = await res.text();
+    const ms = Math.round(performance.now() - started);
+    let shown = raw;
+    try { shown = JSON.stringify(JSON.parse(raw), null, 2); } catch (e) { /* raw text */ }
+    const badge = res.ok ? "ok" : "err";
+    title.innerHTML = "";
+    const span = document.createElement("span");
+    span.className = "badge " + badge;
+    span.textContent = res.status + " " + res.statusText;
+    const elapsed = document.createElement("span");
+    elapsed.className = "elapsed";
+    elapsed.textContent = "  ·  " + ms + " ms";
+    title.append(span, elapsed);
+    text.textContent = shown || "(phản hồi trống)";
+    card.dataset.response = shown;
+    if (card.dataset.endpoint === "health") setHealth(res.ok, res.status);
+  } catch (err) {
+    const ms = Math.round(performance.now() - started);
+    title.innerHTML = "";
+    const span = document.createElement("span");
+    span.className = "badge err";
+    span.textContent = "Lỗi mạng";
+    const elapsed = document.createElement("span");
+    elapsed.className = "elapsed";
+    elapsed.textContent = "  ·  " + ms + " ms";
+    title.append(span, elapsed);
+    text.textContent = String(err) + "\n\nServer có đang chạy không? Chạy: cargo run -p zk-api";
+    card.dataset.response = text.textContent;
+  } finally {
+    clearInterval(timer);
+    button.disabled = false;
+    button.textContent = "Thử ngay";
+  }
+}
+
+function setHealth(ok, status) {
+  const dot = document.getElementById("health-dot");
+  const label = document.getElementById("health-text");
+  dot.className = "dot " + (ok ? "ok" : "err");
+  label.textContent = ok
+    ? "Server đang chạy (/health 200)"
+    : "Server trả " + status + (status === 401 ? " — cần nhập X-Api-Key ở dưới" : "");
+}
+
+async function checkHealth() {
+  try {
+    const res = await fetch("/health", { headers: authHeaders() });
+    setHealth(res.ok, res.status);
+    document.getElementById("auth-hint").textContent =
+      res.status === 401 ? "Key chưa đúng hoặc chưa nhập." : "";
+  } catch (err) {
+    document.getElementById("health-dot").className = "dot err";
+    document.getElementById("health-text").textContent = "Không kết nối được tới server";
+  }
+}
+
+document.querySelectorAll("[data-endpoint]").forEach((card) => {
+  // Default attendance window: last 7 days including today.
+  if (card.dataset.endpoint === "attendance") {
+    const fmt = (d) => d.toISOString().slice(0, 10);
+    const today = new Date();
+    const weekAgo = new Date(today.getTime() - 6 * 24 * 3600 * 1000);
+    card.querySelector('[name="from"]').value = fmt(weekAgo);
+    card.querySelector('[name="to"]').value = fmt(today);
+  }
+  updateCurl(card);
+  card.querySelectorAll("input").forEach((input) =>
+    input.addEventListener("input", () => updateCurl(card)));
+  card.querySelector(".try").addEventListener("click", () => run(card));
+  card.querySelector(".copy-curl").addEventListener("click", async (ev) => {
+    await navigator.clipboard.writeText(card.dataset.curl || "");
+    ev.target.textContent = "Đã copy";
+    setTimeout(() => { ev.target.textContent = "Copy"; }, 1500);
+  });
+  card.querySelector(".copy-resp").addEventListener("click", async (ev) => {
+    await navigator.clipboard.writeText(card.dataset.response || "");
+    ev.target.textContent = "Đã copy";
+    setTimeout(() => { ev.target.textContent = "Copy JSON"; }, 1500);
+  });
+});
+document.getElementById("check-health").addEventListener("click", checkHealth);
+checkHealth();
+</script>
+</body>
+</html>

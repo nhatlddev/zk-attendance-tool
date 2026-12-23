@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use super::request::Request;
 use super::response::Response;
-use super::router;
+use super::router::{self, HttpConfig};
 use crate::application::DeviceService;
 use crate::error::ApiError;
 use crate::ports::DeviceGateway;
@@ -24,7 +24,7 @@ const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Bind `addr` and serve forever. Returns only on bind failure.
 pub fn serve<G: DeviceGateway + 'static>(
     addr: SocketAddr,
-    token: Option<String>,
+    config: HttpConfig,
     service: Arc<DeviceService<G>>,
 ) -> Result<(), ApiError> {
     let listener = TcpListener::bind(addr).map_err(|source| ApiError::Bind { addr, source })?;
@@ -32,15 +32,18 @@ pub fn serve<G: DeviceGateway + 'static>(
         "zk-api {} listening on http://{addr}",
         env!("CARGO_PKG_VERSION")
     );
+    if config.docs_enabled {
+        println!("zk-api docs/test page: http://{addr}/docs");
+    }
 
-    let token = Arc::new(token);
+    let config = Arc::new(config);
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                let token = Arc::clone(&token);
+                let config = Arc::clone(&config);
                 let service = Arc::clone(&service);
                 thread::spawn(move || {
-                    handle_connection(stream, token.as_deref(), &service);
+                    handle_connection(stream, &config, &service);
                 });
             }
             Err(err) => eprintln!("zk-api: accept failed: {err}"),
@@ -51,13 +54,13 @@ pub fn serve<G: DeviceGateway + 'static>(
 
 fn handle_connection<G: DeviceGateway>(
     mut stream: TcpStream,
-    token: Option<&str>,
+    config: &HttpConfig,
     service: &DeviceService<G>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
     let response = match read_request(&mut stream) {
-        Ok(Some(request)) => router::route(&request, token, service),
+        Ok(Some(request)) => router::route(&request, config, service),
         Ok(None) => return, // client connected and went away without a request
         Err(message) => Response::from_error(&ApiError::bad_request(message)),
     };
