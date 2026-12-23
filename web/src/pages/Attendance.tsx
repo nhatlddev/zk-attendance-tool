@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, DatePicker, Input, Select, Space, Table, Tabs, App } from 'antd';
-import { DownloadOutlined } from '@ant-design/icons';
+import { FileExcelOutlined, FileTextOutlined, FilterOutlined, ScheduleOutlined } from '@ant-design/icons';
+import PageHeader from '../components/PageHeader';
 import dayjs, { type Dayjs } from 'dayjs';
 import { api, download, qs } from '../api/client'; import type { MonthlyRow, StoredDevice, StoredRecord } from '../api/types'; import { useI18n } from '../i18n';
 export default function Attendance() {
@@ -22,10 +23,10 @@ export default function Attendance() {
     <Select allowClear placeholder={t('allDevices')} style={{ width: 200 }} value={device} onChange={setDevice}
       options={devices.map((d) => ({ value: d.ip, label: `${d.name || d.ip} (${d.ip})` }))} />
     <Input.Search placeholder={t('searchNameId')} allowClear style={{ width: 240 }} onSearch={(v) => { setSearch(v); setPage(1); }} />
-    <Button onClick={() => void load()}>{t('apply')}</Button>
-    <Button icon={<DownloadOutlined />} onClick={() => void exp('csv')}>{t('exportCsv')}</Button>
-    <Button icon={<DownloadOutlined />} onClick={() => void exp('xlsx')}>{t('exportExcel')}</Button></Space>;
-  return <Card><Tabs items={[
+    <Button icon={<FilterOutlined />} onClick={() => void load()}>{t('apply')}</Button>
+    <Button icon={<FileTextOutlined />} onClick={() => void exp('csv')}>{t('exportCsv')}</Button>
+    <Button icon={<FileExcelOutlined />} onClick={() => void exp('xlsx')}>{t('exportExcel')}</Button></Space>;
+  return <><PageHeader icon={<ScheduleOutlined />} title={t('navAttendance')} subtitle={t('attendanceSub')} /><Card><Tabs items={[
     { key: 'records', label: t('records'), children: <Space direction="vertical" style={{ width: '100%' }}>{filterBar}
       <Table rowKey={(r) => `${r.device_ip}-${r.timestamp}-${r.user_id_on_device}-${r.punch}`} dataSource={rows}
         pagination={{ current: page, pageSize: 50, total, onChange: setPage }}
@@ -36,11 +37,11 @@ export default function Attendance() {
           { title: t('colStatus'), dataIndex: 'status' }, { title: t('colPunch'), dataIndex: 'punch' }, { title: t('colSource'), dataIndex: 'source' }]} /></Space> },
     { key: 'monthly', label: t('monthly'), children: <Space direction="vertical" style={{ width: '100%' }}>
       <Space><DatePicker picker="month" value={month} onChange={(d) => d && setMonth(d)} aria-label={t('month')} />
-      <Button onClick={() => void loadMonthly()}>{t('apply')}</Button></Space>
+      <Button icon={<FilterOutlined />} onClick={() => void loadMonthly()}>{t('apply')}</Button></Space>
       <Table rowKey={(r) => `${r.device_ip}-${r.user_id_on_device}`} dataSource={monthly} pagination={false}
         columns={[{ title: t('colEmployee'), render: (_: unknown, r: MonthlyRow) => r.user_name || r.user_id_on_device },
           { title: t('colDevice'), render: (_: unknown, r: MonthlyRow) => `${r.device_ip}:${r.device_port}` },
           { title: t('colPunchCount'), dataIndex: 'punch_count' }, { title: t('colDaysPresent'), dataIndex: 'days_present' },
           { title: t('colFirstPunch'), dataIndex: 'first_punch' }, { title: t('colLastPunch'), dataIndex: 'last_punch' }]} /></Space> },
-  ]} /></Card>;
+  ]} /></Card></>;
 }

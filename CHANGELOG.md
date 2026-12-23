@@ -7,6 +7,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Web UI polish: no loading flash on first tab switch (idle/hover
+  prefetch of page chunks, Suspense inside the layout), icon-rich
+  header (language/theme/user menus), brand mark, page headers and
+  colored stat cards.
 - Phase 4 packaging and operations: database backup/restore
   endpoints (`GET /api/v1/admin/backup`,
   `POST /api/v1/admin/restore?confirm=true`, admin-only) with
