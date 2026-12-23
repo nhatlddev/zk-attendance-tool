@@ -93,8 +93,11 @@ pure `from_lookup` for tests).
 
 ## Embedded docs page and OpenAPI spec
 
-`GET /docs` serves a self-contained interactive documentation/test
-page and `GET /openapi.json` a hand-written OpenAPI 3.0 spec; both
+`GET /docs` serves a self-contained, detailed multilingual guide
+(vi/en/zh-CN/zh-TW, matching `zk-app`'s i18n set; language switcher
+persisted in `localStorage`, auto-detected from `navigator.language`)
+with a live try-it panel inside each endpoint section, and
+`GET /openapi.json` a hand-written OpenAPI 3.0 spec; both
 assets live in `crates/zk-api/assets/` and are compiled into the
 binary with `include_str!` — no CDN, no extra files, works offline.
 `GET /` redirects to `/docs`.

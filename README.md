@@ -22,7 +22,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  ├─ zk-core/   # domain layer — NO GUI dependency
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
 │  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
-│  ├─ zk-api/    # localhost HTTP/JSON API  (lib `zk_api` + bin `zk-api`, 30 tests)
+│  ├─ zk-api/    # localhost HTTP/JSON API  (lib `zk_api` + bin `zk-api`, 31 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
 │  │   http/  · application/  · ports/  · infrastructure/
 │  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
@@ -47,7 +47,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 git clone <your-repo>
 cd zk-attendance-tool
 cargo run --release -p zk-app   # launch the desktop app
-cargo test --workspace          # 43 tests (5 i18n + 8 core + 30 api)
+cargo test --workspace          # 44 tests (5 i18n + 8 core + 31 api)
 ```
 
 Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan devices**.
@@ -79,7 +79,7 @@ matching HTTP status — 400 invalid input, 401 missing/invalid API key,
 
 | Endpoint | Description |
 |----------|-------------|
-| `GET /docs` | Interactive documentation + test page (self-contained, works offline; `/` redirects here) |
+| `GET /docs` | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels per endpoint (self-contained, works offline; `/` redirects here) |
 | `GET /openapi.json` | OpenAPI 3.0 description of this API |
 | `GET /health` | `{"status":"ok","version":"..."}` |
 | `POST /api/v1/devices/probe` | Body `{"ip":"192.168.1.201","port":4370}` (`port` optional) → device info + user list |

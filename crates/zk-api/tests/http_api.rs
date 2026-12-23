@@ -267,10 +267,47 @@ fn docs_page_is_self_contained_html() {
     ] {
         assert!(html.contains(path), "docs page missing {path}");
     }
-    // Offline/Falcon-safe: no external assets of any kind.
-    assert!(!html.contains("http://"), "external http reference in docs");
+    // Guide sections (read-while-testing layout with TOC anchors).
+    for anchor in [
+        "overview",
+        "quickstart",
+        "config",
+        "auth",
+        "workflow",
+        "health",
+        "probe",
+        "devices",
+        "attendance",
+        "errors",
+        "troubleshooting",
+        "integration",
+        "openapi",
+    ] {
+        assert!(
+            html.contains(&format!("<section id=\"{anchor}\"")),
+            "docs page missing section {anchor}"
+        );
+        assert!(
+            html.contains(&format!("href=\"#{anchor}\"")),
+            "docs TOC missing link {anchor}"
+        );
+    }
+    // Multilingual switcher: vi / en / zh-CN / zh-TW.
+    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
+        assert!(
+            html.contains(&format!("data-lang=\"{lang}\"")),
+            "docs page missing language {lang}"
+        );
+    }
+    // Offline/Falcon-safe: no external assets of any kind. The only
+    // absolute URLs allowed are localhost examples in the guide text.
+    let without_localhost = html.replace("http://127.0.0.1", "");
     assert!(
-        !html.contains("https://"),
+        !without_localhost.contains("http://"),
+        "external http reference in docs"
+    );
+    assert!(
+        !without_localhost.contains("https://"),
         "external https reference in docs"
     );
     assert!(!html.contains("<script src"), "external script in docs");
@@ -287,6 +324,42 @@ fn docs_page_is_self_contained_html() {
     assert_eq!(header("X-Frame-Options"), Some("DENY"));
     assert!(header("Content-Security-Policy").is_some_and(|csp| csp.contains("default-src 'none'")));
     assert_eq!(header("Referrer-Policy"), Some("no-referrer"));
+}
+
+#[test]
+fn docs_i18n_dictionaries_have_identical_keys() {
+    let html = get("/docs").body_text();
+    // The dictionary is embedded as JSON between the i18n markers.
+    let start = html.find("const I18N = ").expect("i18n dictionary") + "const I18N = ".len();
+    let end = html.find(";\n// </i18n>").expect("i18n end marker");
+    let dict: serde_json::Value =
+        serde_json::from_str(&html[start..end]).expect("i18n dictionary is valid JSON");
+    let dict = dict.as_object().expect("i18n dictionary is an object");
+    let languages: Vec<&String> = dict.keys().collect();
+    assert_eq!(languages.len(), 4, "expected 4 languages: {languages:?}");
+    let mut reference: Option<Vec<&String>> = None;
+    for lang in ["vi", "en", "zh-CN", "zh-TW"] {
+        let entries = dict[lang]
+            .as_object()
+            .unwrap_or_else(|| panic!("missing language {lang}"));
+        assert!(
+            entries.len() > 100,
+            "{lang} dictionary too small: {} keys",
+            entries.len()
+        );
+        assert!(
+            entries
+                .values()
+                .all(|v| v.as_str().is_some_and(|s| !s.is_empty())),
+            "{lang} has empty translations"
+        );
+        let mut keys: Vec<&String> = entries.keys().collect();
+        keys.sort();
+        match &reference {
+            None => reference = Some(keys),
+            Some(expected) => assert_eq!(&keys, expected, "{lang} key set differs"),
+        }
+    }
 }
 
 #[test]
