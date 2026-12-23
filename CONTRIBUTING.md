@@ -47,7 +47,9 @@ cargo test -p zk-api -p zk-core -p zk-store
 - **i18n:** user-facing text ships in all four languages — Vietnamese,
   English, Simplified Chinese, Traditional Chinese — in both the GUI
   (`crates/zk-app/src/i18n/`) and the embedded docs page
-  (`crates/zk-api/assets/docs.html`, key parity is test-enforced).
+  (`web/src/i18n/*.ts`, key parity checked by `npm run check-i18n`
+  in `web/`; frontend is React + Ant Design — see `web/README.md`,
+  and commit the rebuilt `crates/zk-api/assets/web/` output).
 - Update `docs/roadmap.md` checkboxes and `CHANGELOG.md`
   (Unreleased section) when your change is user-visible.
 - Keep PRs focused: one feature/fix per PR, branched from `develop`.

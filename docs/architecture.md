@@ -219,10 +219,15 @@ accounts exist.
 
 ## Embedded dashboard, docs page and OpenAPI spec
 
-`GET /` serves the embedded dashboard SPA (`assets/app.html`, vanilla
-JS, no CDN): login/first-admin setup, overview, devices, live trace,
-attendance explorer + monthly summary, Excel/CSV export, employees
-and admin screens, in the same 4 languages with i18n parity tests.
+`GET /` serves the embedded dashboard SPA: React + TypeScript +
+Ant Design (source in `web/`, split into api/auth/i18n/components/
+pages; Vite build output committed under `crates/zk-api/assets/web`
+and embedded by `build.rs`, hashed assets served at `/assets/*`
+with immutable caching, SPA fallback for client routes). Login/
+first-admin setup, overview, devices, live trace, attendance
+explorer + monthly summary, Excel/CSV export, employees and admin
+screens, in the same 4 languages (i18n parity via
+`web/scripts/check-i18n.mjs`).
 It is the product UI, so `ZK_API_DOCS=off` does not disable it.
 Dashboard data comes from viewer-readable endpoints
 (`GET /api/v1/stats/overview`, `/api/v1/stored/employees`,
@@ -231,14 +236,13 @@ export is audit-logged and capped at 100 000 rows. Reporting queries
 live in `zk-store` (`store/reports.rs`); CSV/XLSX rendering is a pure
 function in `application/export.rs` (`rust_xlsxwriter`, pure Rust).
 
-`GET /docs` serves a self-contained, detailed multilingual guide
-(vi/en/zh-CN/zh-TW, matching `zk-app`'s i18n set; language switcher
-persisted in `localStorage`, auto-detected from `navigator.language`)
-with a live try-it panel inside each endpoint section, and
-`GET /openapi.json` a hand-written OpenAPI 3.0 spec; both assets live
-in `crates/zk-api/assets/` and are compiled into the binary with
-`include_str!` — no CDN, no extra files, works offline. Both layouts
-are full-width.
+`GET /docs` serves the same React app (client route): a detailed
+multilingual guide (vi/en/zh-CN/zh-TW; language switcher persisted
+in `localStorage`, auto-detected from `navigator.language`) with a
+live try-it panel inside each endpoint section, split into
+`web/src/components/docs/*`. `GET /openapi.json` is a hand-written
+OpenAPI 3.0 spec in `crates/zk-api/assets/`. No CDN, works offline,
+full-width layout.
 
 Auth exemption: the dashboard shell, page and spec contain no data,
 and they must load before the user can enter credentials, so these
@@ -246,8 +250,8 @@ routes (plus login and the one-time setup) skip authentication. The endpoints th
 page calls enforce auth as usual; an API key entered in the sidebar
 is kept only in the tab's `sessionStorage` and sent as a header,
 never in a URL. `ZK_API_DOCS=off` turns the docs routes into 404s.
-The page is served with `Content-Security-Policy: default-src 'none'`
-(inline script/style and same-origin fetch only),
+The app is served with `Content-Security-Policy: default-src 'none'`
+(same-origin script/style/fetch only; Ant Design inline styles),
 `X-Frame-Options: DENY`, `nosniff`, and `Referrer-Policy: no-referrer`.
 
 The OpenAPI spec is maintained by hand next to the DTOs; the

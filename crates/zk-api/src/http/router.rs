@@ -51,6 +51,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/", any(handlers::root))
         .route("/docs", any(handlers::docs_page))
         .route("/openapi.json", any(handlers::openapi_spec))
+        .route("/assets/{*path}", any(handlers::web_asset))
         // Public auth entry points.
         .route("/api/v1/auth/setup", any(handlers::setup))
         .route("/api/v1/auth/login", any(handlers::login))

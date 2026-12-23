@@ -15,18 +15,26 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # zk-app is excluded: GUI system dependencies, and the workspace
-      # is not rustfmt-clean yet (see docs/architecture.md).
-      - name: Format check (zk-api + zk-store)
-        run: cargo fmt -p zk-api -p zk-store -- --check
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
-      # clippy::all = deny comes from [workspace.lints], opted into by
-      # zk-api and zk-store, so zk-core's pre-existing warning stays a warning.
-      - name: Clippy (zk-api + zk-store, warnings are errors)
-        run: cargo clippy -p zk-api -p zk-store --all-targets
+      - name: Frontend typecheck, i18n parity, build
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check-i18n
+          npm run build
+          git diff --exit-code -- ../crates/zk-api/assets/web
 
-      - name: Clippy (zk-core, pre-existing warnings tolerated)
-        run: cargo clippy -p zk-core --all-targets
+      - name: Format check (workspace)
+        run: cargo fmt --all -- --check
 
-      - name: Tests (zk-api + zk-core + zk-store)
-        run: cargo test -p zk-api -p zk-core -p zk-store
+      - name: Clippy (workspace, warnings are errors)
+        run: cargo clippy --workspace --all-targets
+
+      - name: Tests (workspace)
+        run: cargo test --workspace

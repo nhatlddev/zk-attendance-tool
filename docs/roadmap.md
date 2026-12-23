@@ -130,6 +130,9 @@ Crates:
 - [x] Admin screens: users, API keys, audit log
 - [x] 4-language UI matching the desktop app and docs page
       (i18n parity enforced by tests)
+- [x] React + Ant Design frontend (`web/`, split components/pages)
+      replacing the single-file HTML pages; built output embedded
+      in the binary so single-binary deployment is preserved
 - [ ] Desktop GUI polish for visual consistency (deferred; web UI
       is the primary surface now)
 

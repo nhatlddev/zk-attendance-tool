@@ -85,14 +85,14 @@ pub async fn root(method: Method) -> Response {
     render(
         async {
             require_method(&method, "GET")?;
-            Ok(docs::dashboard_page())
+            Ok(docs::spa_index())
         }
         .await,
     )
 }
 
 pub async fn docs_page(State(state): State<AppState>, method: Method) -> Response {
-    render(docs_route(&state, &method, "/docs", docs::docs_page))
+    render(docs_route(&state, &method, "/docs", docs::spa_index))
 }
 
 pub async fn openapi_spec(State(state): State<AppState>, method: Method) -> Response {
@@ -435,7 +435,28 @@ pub async fn audit_log(
 
 /// Unknown paths: authentication first (401 beats 404, as before),
 /// then the uniform 404 body.
-pub async fn unknown_path(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+pub async fn web_asset(Path(path): Path<String>, method: Method) -> Response {
+    render(
+        async {
+            require_method(&method, "GET")?;
+            docs::web_asset(&path).ok_or_else(|| ApiError::NotFound(format!("/assets/{path}")))
+        }
+        .await,
+    )
+}
+
+pub async fn unknown_path(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+) -> Response {
+    // SPA fallback: non-API GET paths serve the React app so client
+    // routes survive a refresh; API/unknown paths keep the JSON 404
+    // contract (auth first, as before).
+    if method == Method::GET && !uri.path().starts_with("/api/") && uri.path() != "/health" {
+        return docs::spa_index();
+    }
     render(
         async {
             authenticate(&state, &headers)?;

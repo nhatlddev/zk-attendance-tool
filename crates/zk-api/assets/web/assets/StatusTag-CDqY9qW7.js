@@ -1,0 +1,1 @@
+import{u as e,j as i}from"./index-Cld3wsQz.js";import{T as t}from"./index-Cm1u_Hyi.js";function c({status:o}){const{t:n}=e(),r=o==="online"?"green":o==="offline"?"red":"default";return i.jsx(t,{color:r,children:n(o)||o})}export{c as S};
