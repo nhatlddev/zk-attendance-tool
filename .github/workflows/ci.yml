@@ -7,6 +7,20 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: zk
+          POSTGRES_PASSWORD: zk-test-password
+          POSTGRES_DB: zk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zk -d zk_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -38,5 +52,7 @@ jobs:
       - name: Clippy (workspace, warnings are errors)
         run: cargo clippy --workspace --all-targets
 
-      - name: Tests (workspace)
+      - name: Tests (workspace, incl. PostgreSQL backend)
+        env:
+          ZK_TEST_DATABASE_URL: postgres://zk:zk-test-password@127.0.0.1:5432/zk_test?sslmode=disable
         run: cargo test --workspace
