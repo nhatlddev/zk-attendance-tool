@@ -105,7 +105,8 @@ pub static STRINGS: Strings = Strings {
     source_history: "歷史",
     source_live: "即時",
     live_none: "還沒有監聽工作階段。",
-    live_hint: "即時監聽只顯示新的刷卡記錄。歷史資料請用「下載記錄」，或勾選「監聽時下載歷史記錄」。",
+    live_hint:
+        "即時監聽只顯示新的刷卡記錄。歷史資料請用「下載記錄」，或勾選「監聽時下載歷史記錄」。",
     live_feed_title: "最近 {} 筆即時打卡",
     btn_clear_feed: "清空清單",
     live_waiting: "等待刷卡……新記錄會立即顯示在這裡。",

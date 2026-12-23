@@ -14,8 +14,5 @@ serde.workspace = true
 serde_json.workspace = true
 zkteco.workspace = true
 
-# Intentionally not inheriting [workspace.lints] yet: clippy::all = "deny"
-# would fail on pre-existing warnings in this crate. The empty section
-# silences cargo's "missing [lints] to inherit" warning; opt in with
-# `workspace = true` once the crate is clippy-clean.
 [lints]
+workspace = true

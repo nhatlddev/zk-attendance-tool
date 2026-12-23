@@ -41,7 +41,10 @@ impl eframe::App for AppState {
         let busy = self.scanning
             || !self.hist_busy.is_empty()
             || !self.probe_busy.is_empty()
-            || self.traces.values().any(|runtime| runtime.state.is_running());
+            || self
+                .traces
+                .values()
+                .any(|runtime| runtime.state.is_running());
         ctx.request_repaint_after(Duration::from_millis(if busy { 250 } else { 800 }));
     }
 }

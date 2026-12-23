@@ -167,8 +167,18 @@ impl AppState {
             last_save: Instant::now(),
         };
 
-        app.push_log(LogLevel::Info, "app", LogKind::AppStarted, VERSION.to_string());
-        app.push_log(LogLevel::Info, "app", LogKind::LocalIp, app.local_ip.clone());
+        app.push_log(
+            LogLevel::Info,
+            "app",
+            LogKind::AppStarted,
+            VERSION.to_string(),
+        );
+        app.push_log(
+            LogLevel::Info,
+            "app",
+            LogKind::LocalIp,
+            app.local_ip.clone(),
+        );
 
         if let Some(data) = persisted {
             for device in data.devices {
@@ -473,7 +483,11 @@ impl AppState {
         if !self.dirty || busy {
             return;
         }
-        let interval = if self.records.len() > 100_000 { 120 } else { 20 };
+        let interval = if self.records.len() > 100_000 {
+            120
+        } else {
+            20
+        };
         if self.last_save.elapsed() >= Duration::from_secs(interval) {
             self.save_now();
         }
@@ -563,9 +577,12 @@ impl AppState {
                 LogKind::ExportCsvDone,
                 format!("{count} · {}", path.display()),
             ),
-            Err(err) => {
-                self.push_log(LogLevel::Error, "app", LogKind::ExportCsvFail, err.to_string())
-            }
+            Err(err) => self.push_log(
+                LogLevel::Error,
+                "app",
+                LogKind::ExportCsvFail,
+                err.to_string(),
+            ),
         }
     }
 
@@ -844,7 +861,12 @@ impl AppState {
         let targets = match zk_core::net::parse_targets(&self.settings.range, self.settings.port) {
             Ok(targets) => targets,
             Err(err) => {
-                self.push_log(LogLevel::Error, "scan", LogKind::RangeInvalid, err.to_string());
+                self.push_log(
+                    LogLevel::Error,
+                    "scan",
+                    LogKind::RangeInvalid,
+                    err.to_string(),
+                );
                 return;
             }
         };
@@ -870,7 +892,12 @@ impl AppState {
             return;
         }
         self.probe_busy.insert(ip.to_string());
-        self.push_log(LogLevel::Info, ip.to_string(), LogKind::RequestInfo, ip.to_string());
+        self.push_log(
+            LogLevel::Info,
+            ip.to_string(),
+            LogKind::RequestInfo,
+            ip.to_string(),
+        );
         session::spawn_probe(
             self.device_config(ip),
             self.tx.clone(),
@@ -1021,6 +1048,8 @@ impl AppState {
         } else {
             "xdg-open"
         };
-        let _ = std::process::Command::new(opener).arg(&self.data_dir).spawn();
+        let _ = std::process::Command::new(opener)
+            .arg(&self.data_dir)
+            .spawn();
     }
 }

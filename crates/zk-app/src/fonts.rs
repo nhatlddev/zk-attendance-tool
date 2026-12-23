@@ -63,19 +63,14 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-fn load_first(
-    fonts: &mut egui::FontDefinitions,
-    key: &str,
-    paths: &[&str],
-) -> Option<String> {
+fn load_first(fonts: &mut egui::FontDefinitions, key: &str, paths: &[&str]) -> Option<String> {
     for path in paths {
         let Ok(bytes) = std::fs::read(path) else {
             continue;
         };
-        fonts.font_data.insert(
-            key.to_string(),
-            Arc::new(egui::FontData::from_owned(bytes)),
-        );
+        fonts
+            .font_data
+            .insert(key.to_string(), Arc::new(egui::FontData::from_owned(bytes)));
         return Some(key.to_string());
     }
     None

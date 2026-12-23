@@ -1,0 +1,50 @@
+name: Bug report
+description: Report something that does not work as expected
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please do **not** attach real employee
+        attendance data — use synthetic data only.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run zk-api / open the desktop app
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release version or commit, and which binary (zk-api / desktop GUI)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 / Ubuntu 24.04 / macOS 15
+  - type: input
+    id: device
+    attributes:
+      label: ZKTeco device (if relevant)
+      description: Model and firmware version
+      placeholder: e.g. F22, firmware 6.60
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error output
+      description: Paste relevant log lines or the API error JSON (redact secrets and personal data)
+      render: text

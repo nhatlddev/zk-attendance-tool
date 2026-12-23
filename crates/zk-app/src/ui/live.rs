@@ -37,9 +37,10 @@ pub fn show(app: &mut AppState, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("●").color(theme::live_state_color(*state)));
                 ui.monospace(ip);
-                ui.label(egui::RichText::new(app.live_state_label(*state)).color(
-                    theme::live_state_color(*state),
-                ));
+                ui.label(
+                    egui::RichText::new(app.live_state_label(*state))
+                        .color(theme::live_state_color(*state)),
+                );
                 ui.label(
                     egui::RichText::new(i18n::fmt_all(
                         s.live_meta,
@@ -81,8 +82,11 @@ pub fn show(app: &mut AppState, ui: &mut egui::Ui) {
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.label(
-            egui::RichText::new(i18n::fmt(s.live_feed_title, &app.live_feed.len().to_string()))
-                .strong(),
+            egui::RichText::new(i18n::fmt(
+                s.live_feed_title,
+                &app.live_feed.len().to_string(),
+            ))
+            .strong(),
         );
         if ui.button(s.btn_clear_feed).clicked() {
             app.live_feed.clear();
