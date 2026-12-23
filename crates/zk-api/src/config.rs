@@ -617,9 +617,8 @@ mod tests {
             ("ZK_DB_PATH", "/tmp/x.db"),
         ]))
         .is_err());
-        let err =
-            ApiConfig::from_lookup(lookup(&[("ZK_DATABASE_URL", "mysql://u:canary@h/db")]))
-                .unwrap_err();
+        let err = ApiConfig::from_lookup(lookup(&[("ZK_DATABASE_URL", "mysql://u:canary@h/db")]))
+            .unwrap_err();
         assert!(!err.to_string().contains("canary"), "leaked: {err}");
     }
 
