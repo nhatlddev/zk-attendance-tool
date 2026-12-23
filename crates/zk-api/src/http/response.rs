@@ -1,10 +1,12 @@
-//! HTTP response value type and its wire serialization.
+//! HTTP response value type, rendered through axum's `IntoResponse`.
 //!
 //! API responses are JSON; the embedded docs page and OpenAPI spec are
-//! served as raw bytes with their own content types. The JSON body bytes
-//! are produced exactly as before (`serde_json::to_value` then
+//! served as raw bytes with their own content types. The JSON body
+//! bytes are produced exactly as before (`serde_json::to_value` then
 //! `to_vec`), so existing clients see identical payloads.
 
+use axum::http::{header, HeaderName, HeaderValue, StatusCode};
+use axum::response::IntoResponse;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -22,8 +24,18 @@ pub struct Response {
 impl Response {
     /// `200 OK` with a JSON-serializable body.
     pub fn ok<T: Serialize>(body: T) -> Self {
+        Self::with_status(200, body)
+    }
+
+    /// `201 Created` with a JSON-serializable body.
+    pub fn created<T: Serialize>(body: T) -> Self {
+        Self::with_status(201, body)
+    }
+
+    /// JSON response with an explicit status code.
+    pub fn with_status<T: Serialize>(status: u16, body: T) -> Self {
         let value = serde_json::to_value(body).unwrap_or_else(|_| json!({}));
-        Self::json_value(200, &value)
+        Self::json_value(status, &value)
     }
 
     /// Error response: `{"error": "..."}` plus `Allow` when applicable.
@@ -81,24 +93,6 @@ impl Response {
             headers: Vec::new(),
         }
     }
-
-    /// Serialize the full HTTP/1.1 response (head + body) for the wire.
-    pub fn to_wire(&self) -> Vec<u8> {
-        let mut head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
-            self.status,
-            reason_phrase(self.status),
-            self.content_type,
-            self.body.len()
-        );
-        for (name, value) in &self.headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        head.push_str("\r\n");
-        let mut wire = head.into_bytes();
-        wire.extend_from_slice(&self.body);
-        wire
-    }
 }
 
 impl From<ApiError> for Response {
@@ -107,17 +101,23 @@ impl From<ApiError> for Response {
     }
 }
 
-fn reason_phrase(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        302 => "Found",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        502 => "Bad Gateway",
-        504 => "Gateway Timeout",
-        _ => "Unknown",
+impl IntoResponse for Response {
+    fn into_response(self) -> axum::response::Response {
+        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut builder = axum::response::Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, self.content_type);
+        for (name, value) in &self.headers {
+            if let (Ok(name), Ok(value)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                builder = builder.header(name, value);
+            }
+        }
+        builder
+            .body(axum::body::Body::from(self.body))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
     }
 }
 
@@ -135,27 +135,20 @@ mod tests {
             response.headers,
             vec![("Allow".to_string(), "GET".to_string())]
         );
-        let wire = String::from_utf8(response.to_wire()).unwrap();
-        assert!(wire.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
-        assert!(wire.contains("Content-Type: application/json\r\n"));
-        assert!(wire.contains("Allow: GET\r\n"));
     }
 
     #[test]
-    fn raw_and_redirect_responses_serialize() {
+    fn raw_and_redirect_responses_carry_headers() {
         let html = Response::raw("text/html; charset=utf-8", "<p>hi</p>")
             .with_header("X-Content-Type-Options", "nosniff");
-        let wire = String::from_utf8(html.to_wire()).unwrap();
-        assert!(wire.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(wire.contains("Content-Type: text/html; charset=utf-8\r\n"));
-        assert!(wire.contains("X-Content-Type-Options: nosniff\r\n"));
-        assert!(wire.ends_with("<p>hi</p>"));
+        assert_eq!(html.status, 200);
+        assert_eq!(html.body_text(), "<p>hi</p>");
 
         let redirect = Response::redirect("/docs");
         assert_eq!(redirect.status, 302);
-        let wire = String::from_utf8(redirect.to_wire()).unwrap();
-        assert!(wire.starts_with("HTTP/1.1 302 Found\r\n"));
-        assert!(wire.contains("Location: /docs\r\n"));
-        assert!(wire.contains("Content-Length: 0\r\n"));
+        assert_eq!(
+            redirect.headers,
+            vec![("Location".to_string(), "/docs".to_string())]
+        );
     }
 }

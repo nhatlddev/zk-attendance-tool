@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/zk-core", "crates/zk-app", "crates/zk-api"]
+members = ["crates/zk-core", "crates/zk-app", "crates/zk-api", "crates/zk-store"]
 resolver = "2"
 
 [workspace.package]
@@ -9,6 +9,16 @@ license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
+# Phase 1 server stack (see docs/architecture.md for the rationale).
+# Versions are pinned to releases whose MSRV is <= the workspace
+# rust-version (1.85).
+argon2 = "0.5"
+axum = "0.8"
+getrandom = "0.3"
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tower = { version = "0.5", features = ["util"] }
 chrono = "0.4"
 csv = "1.4"
 eframe = "0.32"
@@ -18,6 +28,7 @@ rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zk-core = { path = "crates/zk-core" }
+zk-store = { path = "crates/zk-store" }
 zkteco = "1.0.0"
 
 [workspace.lints.rust]

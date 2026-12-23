@@ -17,16 +17,16 @@ jobs:
 
       # zk-app is excluded: GUI system dependencies, and the workspace
       # is not rustfmt-clean yet (see docs/architecture.md).
-      - name: Format check (zk-api)
-        run: cargo fmt -p zk-api -- --check
+      - name: Format check (zk-api + zk-store)
+        run: cargo fmt -p zk-api -p zk-store -- --check
 
       # clippy::all = deny comes from [workspace.lints], opted into by
-      # zk-api only, so zk-core's pre-existing warning stays a warning.
-      - name: Clippy (zk-api, warnings are errors)
-        run: cargo clippy -p zk-api --all-targets
+      # zk-api and zk-store, so zk-core's pre-existing warning stays a warning.
+      - name: Clippy (zk-api + zk-store, warnings are errors)
+        run: cargo clippy -p zk-api -p zk-store --all-targets
 
       - name: Clippy (zk-core, pre-existing warnings tolerated)
         run: cargo clippy -p zk-core --all-targets
 
-      - name: Tests (zk-api + zk-core)
-        run: cargo test -p zk-api -p zk-core
+      - name: Tests (zk-api + zk-core + zk-store)
+        run: cargo test -p zk-api -p zk-core -p zk-store

@@ -1,97 +1,70 @@
-//! Route dispatch: public docs routes, authentication, then
-//! method/path → handler.
+//! Axum router construction and shared application state.
 //!
-//! [`route`] is pure (no socket I/O), so the full HTTP contract can be
-//! tested with a stub gateway through the public library API.
+//! Every known path is registered with `any(...)` and the handler
+//! checks the method itself, which preserves the pre-axum contract
+//! exactly: authentication runs before the method check (401 beats
+//! 405), wrong methods return `405 {"error": …}` with an `Allow`
+//! header, and unknown paths return `404 {"error": "unknown path: …"}`.
 //!
-//! `/docs`, `/openapi.json` and the `/` redirect are exempt from
-//! `X-Api-Key`: they contain no data, and the docs page must load
-//! before the user can enter the key. Every API endpoint still
-//! enforces auth when a token is configured. With docs disabled
-//! (`ZK_API_DOCS=off`) those paths are plain 404s.
+//! `/docs`, `/openapi.json` and the `/` redirect are public: they
+//! contain no data, and the docs page must load before the user can
+//! enter credentials. `POST /api/v1/auth/login` and
+//! `POST /api/v1/auth/setup` are public by necessity (setup only works
+//! once, before any account exists). Everything else requires
+//! credentials once setup is complete; see
+//! [`crate::application::auth`]. With docs disabled
+//! (`ZK_API_DOCS=off`) the docs paths are plain 404s.
 
-use super::auth::authorize;
-use super::docs;
+use std::sync::Arc;
+
+use axum::extract::DefaultBodyLimit;
+use axum::routing::any;
+use axum::Router;
+
 use super::handlers;
-use super::request::Request;
-use super::response::Response;
-use crate::application::DeviceService;
-use crate::error::ApiError;
-use crate::ports::DeviceGateway;
+use crate::application::{AuthService, DeviceService};
 
-/// HTTP-layer settings the router needs per request.
-#[derive(Debug, Clone, Default)]
-pub struct HttpConfig {
-    /// When set, API endpoints require a matching `X-Api-Key` header.
-    pub token: Option<String>,
+/// Shared state handed to every handler.
+#[derive(Clone)]
+pub struct AppState {
+    pub devices: Arc<DeviceService>,
+    pub auth: Arc<AuthService>,
     /// Serve `/docs` + `/openapi.json` (and redirect `/` to `/docs`).
     pub docs_enabled: bool,
 }
 
-/// Route one request to an endpoint and render the response.
-pub fn route<G: DeviceGateway>(
-    request: &Request,
-    config: &HttpConfig,
-    service: &DeviceService<G>,
-) -> Response {
-    match dispatch(request, config, service) {
-        Ok(response) => response,
-        Err(err) => Response::from_error(&err),
-    }
-}
+/// Refuse request bodies larger than this (API payloads are tiny).
+const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-fn dispatch<G: DeviceGateway>(
-    request: &Request,
-    config: &HttpConfig,
-    service: &DeviceService<G>,
-) -> Result<Response, ApiError> {
-    // Public documentation routes (no auth; see module docs).
-    match request.path.as_str() {
-        "/" | "/docs" | "/openapi.json" => return docs_route(request, config),
-        _ => {}
-    }
-
-    authorize(request, config.token.as_deref())?;
-
-    match request.path.as_str() {
-        "/health" => {
-            require_method(request, "GET")?;
-            handlers::health(service)
-        }
-        "/api/v1/devices/probe" => {
-            require_method(request, "POST")?;
-            handlers::probe(request, service)
-        }
-        "/api/v1/devices" => {
-            require_method(request, "GET")?;
-            handlers::devices(request, service)
-        }
-        "/api/v1/attendance" => {
-            require_method(request, "GET")?;
-            handlers::attendance(request, service)
-        }
-        path => Err(ApiError::NotFound(path.to_string())),
-    }
-}
-
-/// `/` → redirect to `/docs`; `/docs` and `/openapi.json` serve the
-/// embedded assets. All three are 404 when docs are disabled.
-fn docs_route(request: &Request, config: &HttpConfig) -> Result<Response, ApiError> {
-    if !config.docs_enabled {
-        return Err(ApiError::NotFound(request.path.clone()));
-    }
-    require_method(request, "GET")?;
-    Ok(match request.path.as_str() {
-        "/" => Response::redirect("/docs"),
-        "/docs" => docs::docs_page(),
-        _ => docs::openapi_spec(),
-    })
-}
-
-fn require_method(request: &Request, allowed: &'static str) -> Result<(), ApiError> {
-    if request.method == allowed {
-        Ok(())
-    } else {
-        Err(ApiError::MethodNotAllowed(allowed))
-    }
+/// Build the full HTTP router. Pure construction, no socket I/O, so
+/// integration tests drive it with `tower::ServiceExt::oneshot`.
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
+        // Public documentation routes.
+        .route("/", any(handlers::root))
+        .route("/docs", any(handlers::docs_page))
+        .route("/openapi.json", any(handlers::openapi_spec))
+        // Public auth entry points.
+        .route("/api/v1/auth/setup", any(handlers::setup))
+        .route("/api/v1/auth/login", any(handlers::login))
+        // Authenticated endpoints (role rules live in the handlers).
+        .route("/health", any(handlers::health))
+        .route("/api/v1/auth/logout", any(handlers::logout))
+        .route("/api/v1/auth/me", any(handlers::me))
+        .route("/api/v1/devices/probe", any(handlers::probe))
+        .route("/api/v1/devices", any(handlers::devices))
+        .route("/api/v1/attendance", any(handlers::attendance))
+        .route("/api/v1/stored/devices", any(handlers::stored_devices))
+        .route(
+            "/api/v1/stored/attendance",
+            any(handlers::stored_attendance),
+        )
+        .route("/api/v1/users", any(handlers::users))
+        .route("/api/v1/users/{id}", any(handlers::user_by_id))
+        .route("/api/v1/api-keys", any(handlers::api_keys))
+        .route("/api/v1/api-keys/{id}", any(handlers::api_key_by_id))
+        .route("/api/v1/audit-log", any(handlers::audit_log))
+        .fallback(handlers::unknown_path)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .with_state(state)
 }

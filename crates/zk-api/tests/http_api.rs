@@ -1,13 +1,17 @@
-//! Integration tests for the HTTP contract, through the public library
-//! API with a stub device gateway (no socket, no real device).
+//! Integration tests for the HTTP contract: the real axum router driven
+//! in-process (`tower::ServiceExt::oneshot`) with a stub device gateway
+//! and an in-memory store. No socket, no real device.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use zk_api::application::DeviceService;
-use zk_api::http::router::route;
-use zk_api::http::{HttpConfig, Request, Response};
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode};
+use tower::ServiceExt;
+use zk_api::application::{AuthService, DeviceService};
+use zk_api::http::{build_router, AppState};
 use zk_api::ports::{AttendanceOutcome, DeviceGateway, GatewayError, ProbeOutcome, ScanOutcome};
 use zk_core::model::{AttendanceRecord, DeviceInfo, RecordSource};
+use zk_store::Store;
 
 /// Gateway stub: returns canned data and records the scan targets.
 #[derive(Default)]
@@ -47,6 +51,7 @@ impl DeviceGateway for StubGateway {
                 ip: ip.to_string(),
                 port,
                 name: "Stub".to_string(),
+                serial: "STUB123".to_string(),
                 online: true,
                 ..Default::default()
             },
@@ -78,151 +83,229 @@ impl DeviceGateway for StubGateway {
     }
 }
 
-fn service(gateway: StubGateway) -> DeviceService<StubGateway> {
-    DeviceService::new(gateway, "172.16.1.0/24".to_string())
+/// One test application: router + the store behind it.
+struct TestApp {
+    router: axum::Router,
+    #[allow(dead_code)]
+    store: Arc<Store>,
 }
 
-/// Router config for tests: docs on, token as given.
-fn config(token: Option<&str>) -> HttpConfig {
-    HttpConfig {
-        token: token.map(str::to_string),
-        docs_enabled: true,
+/// A captured HTTP response.
+struct Resp {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Resp {
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.body).unwrap_or(serde_json::Value::Null)
+    }
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|value| value.to_str().ok())
     }
 }
 
-fn get(target: &str) -> Response {
-    route(
-        &Request::new("GET", target, ""),
-        &config(None),
-        &service(StubGateway::default()),
-    )
+fn app_with(gateway: StubGateway, legacy_token: Option<&str>, docs_enabled: bool) -> TestApp {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let state = AppState {
+        devices: Arc::new(DeviceService::new(
+            Arc::new(gateway),
+            Arc::clone(&store),
+            "172.16.1.0/24".to_string(),
+        )),
+        auth: Arc::new(AuthService::new(
+            Arc::clone(&store),
+            legacy_token.map(str::to_string),
+        )),
+        docs_enabled,
+    };
+    TestApp {
+        router: build_router(state),
+        store,
+    }
 }
 
-#[test]
-fn health_returns_200() {
-    let response = get("/health");
-    assert_eq!(response.status, 200);
-    assert_eq!(response.json_body()["status"], "ok");
-    assert!(response.json_body()["version"].is_string());
+/// Default app: stub gateway, no legacy token, docs on, no users yet
+/// (anonymous localhost window, as before Phase 1).
+fn app() -> TestApp {
+    app_with(StubGateway::default(), None, true)
 }
 
-#[test]
-fn unknown_path_returns_404() {
-    let response = get("/nope");
-    assert_eq!(response.status, 404);
-    assert!(response.json_body()["error"].is_string());
+impl TestApp {
+    async fn call(&self, method: &str, target: &str, body: &str, headers: &[(&str, &str)]) -> Resp {
+        let mut builder = Request::builder().method(method).uri(target);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let request = builder.body(Body::from(body.to_string())).unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+        Resp {
+            status,
+            headers,
+            body,
+        }
+    }
+
+    async fn get(&self, target: &str) -> Resp {
+        self.call("GET", target, "", &[]).await
+    }
+
+    /// Run first-run setup and return the admin bearer header value.
+    async fn setup_admin(&self) -> String {
+        let response = self
+            .call(
+                "POST",
+                "/api/v1/auth/setup",
+                r#"{"username":"admin","password":"admin-password"}"#,
+                &[],
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        format!("Bearer {}", response.json()["token"].as_str().unwrap())
+    }
 }
 
-#[test]
-fn wrong_method_returns_405() {
-    let response = route(
-        &Request::new("POST", "/health", ""),
-        &config(None),
-        &service(StubGateway::default()),
-    );
-    assert_eq!(response.status, 405);
-    assert_eq!(
-        response.headers,
-        vec![("Allow".to_string(), "GET".to_string())]
-    );
+// ---- pre-Phase-1 contract (anonymous localhost window) ----
+
+#[tokio::test]
+async fn health_returns_200() {
+    let response = app().get("/health").await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["status"], "ok");
+    assert!(response.json()["version"].is_string());
 }
 
-#[test]
-fn probe_rejects_bad_ip() {
-    let response = route(
-        &Request::new("POST", "/api/v1/devices/probe", r#"{"ip":"300.1.1.1"}"#),
-        &config(None),
-        &service(StubGateway::default()),
-    );
-    assert_eq!(response.status, 400);
+#[tokio::test]
+async fn unknown_path_returns_404() {
+    let response = app().get("/nope").await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert!(response.json()["error"].is_string());
 }
 
-#[test]
-fn probe_rejects_invalid_json_and_missing_ip() {
+#[tokio::test]
+async fn wrong_method_returns_405() {
+    let response = app().call("POST", "/health", "", &[]).await;
+    assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.header("allow"), Some("GET"));
+}
+
+#[tokio::test]
+async fn probe_rejects_bad_ip() {
+    let response = app()
+        .call(
+            "POST",
+            "/api/v1/devices/probe",
+            r#"{"ip":"300.1.1.1"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn probe_rejects_invalid_json_and_missing_ip() {
+    let app = app();
     for body in ["not json", "{}", r#"{"ip":"192.168.1.201","port":0}"#] {
-        let response = route(
-            &Request::new("POST", "/api/v1/devices/probe", body),
-            &config(None),
-            &service(StubGateway::default()),
-        );
-        assert_eq!(response.status, 400, "body: {body}");
+        let response = app.call("POST", "/api/v1/devices/probe", body, &[]).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "body: {body}");
     }
 }
 
-#[test]
-fn probe_returns_device_and_users() {
-    let response = route(
-        &Request::new("POST", "/api/v1/devices/probe", r#"{"ip":"192.168.1.201"}"#),
-        &config(None),
-        &service(StubGateway::default()),
-    );
-    assert_eq!(response.status, 200);
-    assert_eq!(response.json_body()["device"]["ip"], "192.168.1.201");
-    assert_eq!(response.json_body()["device"]["port"], 4370);
-    assert_eq!(response.json_body()["users"][0]["user_id"], "1");
-    assert_eq!(response.json_body()["users"][0]["name"], "An");
+#[tokio::test]
+async fn probe_returns_device_and_users() {
+    let response = app()
+        .call(
+            "POST",
+            "/api/v1/devices/probe",
+            r#"{"ip":"192.168.1.201"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["device"]["ip"], "192.168.1.201");
+    assert_eq!(response.json()["device"]["port"], 4370);
+    assert_eq!(response.json()["users"][0]["user_id"], "1");
+    assert_eq!(response.json()["users"][0]["name"], "An");
 }
 
-#[test]
-fn token_is_required_when_configured() {
-    let service = service(StubGateway::default());
+#[tokio::test]
+async fn legacy_token_is_required_when_configured() {
+    let app = app_with(StubGateway::default(), Some("s3cret-token"), true);
 
-    let missing = route(
-        &Request::new("GET", "/health", ""),
-        &config(Some("s3cret")),
-        &service,
-    );
-    assert_eq!(missing.status, 401);
+    let missing = app.get("/health").await;
+    assert_eq!(missing.status, StatusCode::UNAUTHORIZED);
 
-    let wrong = Request::new("GET", "/health", "").with_header("X-Api-Key", "wrong");
-    assert_eq!(route(&wrong, &config(Some("s3cret")), &service).status, 401);
+    let wrong = app
+        .call("GET", "/health", "", &[("X-Api-Key", "wrong")])
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
 
-    let right = Request::new("GET", "/health", "").with_header("x-api-key", "s3cret");
-    assert_eq!(route(&right, &config(Some("s3cret")), &service).status, 200);
+    // Header name lookup is case-insensitive; Bearer also works.
+    let right = app
+        .call("GET", "/health", "", &[("x-api-key", "s3cret-token")])
+        .await;
+    assert_eq!(right.status, StatusCode::OK);
+    let bearer = app
+        .call(
+            "GET",
+            "/health",
+            "",
+            &[("Authorization", "Bearer s3cret-token")],
+        )
+        .await;
+    assert_eq!(bearer.status, StatusCode::OK);
 }
 
-#[test]
-fn scan_range_is_capped() {
-    let gateway = StubGateway::default();
+#[tokio::test]
+async fn scan_range_is_capped() {
     // /16 is inside the zk-core parser limit but over the API cap.
-    let response = route(
-        &Request::new("GET", "/api/v1/devices?range=10.0.0.0%2F16", ""),
-        &config(None),
-        &service(gateway),
-    );
-    assert_eq!(response.status, 400);
+    let response = app().get("/api/v1/devices?range=10.0.0.0%2F16").await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
 }
 
-#[test]
-fn scan_uses_default_range() {
-    let response = get("/api/v1/devices");
-    assert_eq!(response.status, 200);
-    assert_eq!(response.json_body()["range"], "172.16.1.0/24");
-    assert_eq!(response.json_body()["found"], 0);
+#[tokio::test]
+async fn scan_uses_default_range() {
+    let response = app().get("/api/v1/devices").await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.json()["range"], "172.16.1.0/24");
+    assert_eq!(response.json()["found"], 0);
 }
 
-#[test]
-fn scan_rejects_bad_range() {
-    let response = get("/api/v1/devices?range=banana");
-    assert_eq!(response.status, 400);
+#[tokio::test]
+async fn scan_rejects_bad_range() {
+    let response = app().get("/api/v1/devices?range=banana").await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
 }
 
-#[test]
-fn attendance_filters_by_date() {
-    let response = get("/api/v1/attendance?ip=192.168.1.201&from=2026-12-15&to=2026-12-23");
-    assert_eq!(response.status, 200);
+#[tokio::test]
+async fn attendance_filters_by_date() {
+    let response = app()
+        .get("/api/v1/attendance?ip=192.168.1.201&from=2026-12-15&to=2026-12-23")
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
     // Bare dates cover both days in full: 15th and 23rd records stay.
-    assert_eq!(response.json_body()["count"], 2);
-    assert_eq!(response.json_body()["device"], "192.168.1.201");
-    assert_eq!(response.json_body()["port"], 4370);
+    assert_eq!(response.json()["count"], 2);
+    assert_eq!(response.json()["device"], "192.168.1.201");
+    assert_eq!(response.json()["port"], 4370);
     assert_eq!(
-        response.json_body()["records"][0]["timestamp"],
+        response.json()["records"][0]["timestamp"],
         "2026-12-15 08:01:00"
     );
 }
 
-#[test]
-fn attendance_validates_parameters() {
+#[tokio::test]
+async fn attendance_validates_parameters() {
+    let app = app();
     for target in [
         "/api/v1/attendance",
         "/api/v1/attendance?ip=banana",
@@ -230,39 +313,56 @@ fn attendance_validates_parameters() {
         "/api/v1/attendance?ip=192.168.1.201&from=2026-12-23&to=2026-12-01",
         "/api/v1/attendance?ip=192.168.1.201&port=99999",
     ] {
-        let response = get(target);
-        assert_eq!(response.status, 400, "target: {target}");
+        let response = app.get(target).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "target: {target}");
     }
 }
 
-#[test]
-fn gateway_errors_map_to_502_and_504() {
-    for (fail_with, expected) in [(502, 502), (504, 504)] {
-        let gateway = StubGateway {
-            fail_with: Some(fail_with),
-            ..Default::default()
-        };
-        let response = route(
-            &Request::new("POST", "/api/v1/devices/probe", r#"{"ip":"192.168.1.201"}"#),
-            &config(None),
-            &service(gateway),
+#[tokio::test]
+async fn gateway_errors_map_to_502_and_504() {
+    for (fail_with, expected) in [
+        (502, StatusCode::BAD_GATEWAY),
+        (504, StatusCode::GATEWAY_TIMEOUT),
+    ] {
+        let app = app_with(
+            StubGateway {
+                fail_with: Some(fail_with),
+                ..Default::default()
+            },
+            None,
+            true,
         );
+        let response = app
+            .call(
+                "POST",
+                "/api/v1/devices/probe",
+                r#"{"ip":"192.168.1.201"}"#,
+                &[],
+            )
+            .await;
         assert_eq!(response.status, expected);
-        assert!(response.json_body()["error"].is_string());
+        assert!(response.json()["error"].is_string());
     }
 }
 
-#[test]
-fn docs_page_is_self_contained_html() {
-    let response = get("/docs");
-    assert_eq!(response.status, 200);
-    assert_eq!(response.content_type, "text/html; charset=utf-8");
-    let html = response.body_text();
+// ---- docs page / OpenAPI ----
+
+#[tokio::test]
+async fn docs_page_is_self_contained_html() {
+    let response = app().get("/docs").await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    let html = response.text();
     for path in [
         "/health",
         "/api/v1/devices/probe",
         "/api/v1/devices",
         "/api/v1/attendance",
+        "/api/v1/auth/login",
+        "/api/v1/auth/setup",
         "/openapi.json",
     ] {
         assert!(html.contains(path), "docs page missing {path}");
@@ -299,8 +399,8 @@ fn docs_page_is_self_contained_html() {
             "docs page missing language {lang}"
         );
     }
-    // Offline/Falcon-safe: no external assets of any kind. The only
-    // absolute URLs allowed are localhost examples in the guide text.
+    // Offline-safe: no external assets of any kind. The only absolute
+    // URLs allowed are localhost examples in the guide text.
     let without_localhost = html.replace("http://127.0.0.1", "");
     assert!(
         !without_localhost.contains("http://"),
@@ -313,22 +413,17 @@ fn docs_page_is_self_contained_html() {
     assert!(!html.contains("<script src"), "external script in docs");
     assert!(!html.contains("<link"), "external stylesheet in docs");
     // Security headers on the page.
-    let header = |name: &str| {
-        response
-            .headers
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    };
-    assert_eq!(header("X-Content-Type-Options"), Some("nosniff"));
-    assert_eq!(header("X-Frame-Options"), Some("DENY"));
-    assert!(header("Content-Security-Policy").is_some_and(|csp| csp.contains("default-src 'none'")));
-    assert_eq!(header("Referrer-Policy"), Some("no-referrer"));
+    assert_eq!(response.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(response.header("x-frame-options"), Some("DENY"));
+    assert!(response
+        .header("content-security-policy")
+        .is_some_and(|csp| csp.contains("default-src 'none'")));
+    assert_eq!(response.header("referrer-policy"), Some("no-referrer"));
 }
 
-#[test]
-fn docs_i18n_dictionaries_have_identical_keys() {
-    let html = get("/docs").body_text();
+#[tokio::test]
+async fn docs_i18n_dictionaries_have_identical_keys() {
+    let html = app().get("/docs").await.text();
     // The dictionary is embedded as JSON between the i18n markers.
     let start = html.find("const I18N = ").expect("i18n dictionary") + "const I18N = ".len();
     let end = html.find(";\n// </i18n>").expect("i18n end marker");
@@ -362,12 +457,12 @@ fn docs_i18n_dictionaries_have_identical_keys() {
     }
 }
 
-#[test]
-fn openapi_spec_is_valid_and_complete() {
-    let response = get("/openapi.json");
-    assert_eq!(response.status, 200);
-    assert_eq!(response.content_type, "application/json");
-    let spec = response.json_body();
+#[tokio::test]
+async fn openapi_spec_is_valid_and_complete() {
+    let response = app().get("/openapi.json").await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.header("content-type"), Some("application/json"));
+    let spec = response.json();
     assert!(spec["openapi"]
         .as_str()
         .is_some_and(|v| v.starts_with("3.")));
@@ -377,6 +472,17 @@ fn openapi_spec_is_valid_and_complete() {
         "/api/v1/devices/probe",
         "/api/v1/devices",
         "/api/v1/attendance",
+        "/api/v1/auth/setup",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+        "/api/v1/auth/me",
+        "/api/v1/users",
+        "/api/v1/users/{id}",
+        "/api/v1/api-keys",
+        "/api/v1/api-keys/{id}",
+        "/api/v1/stored/devices",
+        "/api/v1/stored/attendance",
+        "/api/v1/audit-log",
     ] {
         assert!(paths.contains_key(path), "openapi missing {path}");
     }
@@ -387,56 +493,428 @@ fn openapi_spec_is_valid_and_complete() {
     assert!(spec["components"]["schemas"]["Error"].is_object());
 }
 
-#[test]
-fn root_redirects_to_docs() {
-    let response = get("/");
-    assert_eq!(response.status, 302);
+#[tokio::test]
+async fn root_redirects_to_docs() {
+    let response = app().get("/").await;
+    assert_eq!(response.status, StatusCode::FOUND);
+    assert_eq!(response.header("location"), Some("/docs"));
+}
+
+#[tokio::test]
+async fn docs_are_exempt_from_auth_but_api_is_not() {
+    let app = app_with(StubGateway::default(), Some("s3cret-token"), true);
+    for target in ["/docs", "/openapi.json", "/"] {
+        let response = app.get(target).await;
+        assert_ne!(
+            response.status,
+            StatusCode::UNAUTHORIZED,
+            "target: {target}"
+        );
+    }
+    let health = app.get("/health").await;
+    assert_eq!(health.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn docs_disabled_returns_404() {
+    let app = app_with(StubGateway::default(), None, false);
+    for target in ["/docs", "/openapi.json", "/"] {
+        let response = app.get(target).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "target: {target}");
+    }
+    // API endpoints are unaffected.
+    let health = app.get("/health").await;
+    assert_eq!(health.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn docs_wrong_method_returns_405() {
+    let app = app();
+    for target in ["/docs", "/openapi.json", "/"] {
+        let response = app.call("POST", target, "", &[]).await;
+        assert_eq!(
+            response.status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "target: {target}"
+        );
+        assert_eq!(response.header("allow"), Some("GET"));
+    }
+}
+
+// ---- Phase 1: auth, RBAC, persistence, audit ----
+
+#[tokio::test]
+async fn setup_login_me_logout_flow() {
+    let app = app();
+
+    // Short passwords are rejected before any account exists.
+    let weak = app
+        .call(
+            "POST",
+            "/api/v1/auth/setup",
+            r#"{"username":"admin","password":"short"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(weak.status, StatusCode::BAD_REQUEST);
+
+    let setup = app
+        .call(
+            "POST",
+            "/api/v1/auth/setup",
+            r#"{"username":"admin","password":"admin-password"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(setup.status, StatusCode::CREATED);
+    assert_eq!(setup.json()["user"]["username"], "admin");
+    assert_eq!(setup.json()["user"]["role"], "admin");
+    let cookie = setup.header("set-cookie").unwrap().to_string();
+    assert!(cookie.starts_with("zk_session="));
+    assert!(cookie.contains("HttpOnly"));
+    assert!(cookie.contains("SameSite=Lax"));
+
+    // Setup is one-time; anonymous access closes afterwards.
+    let again = app
+        .call(
+            "POST",
+            "/api/v1/auth/setup",
+            r#"{"username":"other","password":"other-password"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(app.get("/health").await.status, StatusCode::UNAUTHORIZED);
+
+    // Wrong password → 401; right password → token + cookie.
+    let wrong = app
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            r#"{"username":"admin","password":"wrong-password"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    let login = app
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            r#"{"username":"admin","password":"admin-password"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(login.status, StatusCode::OK);
+    let token = login.json()["token"].as_str().unwrap().to_string();
+    let bearer = format!("Bearer {token}");
+
+    // Bearer and cookie both authenticate; /me reports the account.
+    let me = app
+        .call("GET", "/api/v1/auth/me", "", &[("Authorization", &bearer)])
+        .await;
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(me.json()["actor"], "admin");
+    assert_eq!(me.json()["user"]["role"], "admin");
+    let cookie_pair = cookie.split(';').next().unwrap().to_string();
+    let me = app
+        .call("GET", "/api/v1/auth/me", "", &[("Cookie", &cookie_pair)])
+        .await;
+    assert_eq!(me.status, StatusCode::OK);
+
+    // Logout invalidates the session.
+    let logout = app
+        .call(
+            "POST",
+            "/api/v1/auth/logout",
+            "",
+            &[("Authorization", &bearer)],
+        )
+        .await;
+    assert_eq!(logout.status, StatusCode::OK);
+    let me = app
+        .call("GET", "/api/v1/auth/me", "", &[("Authorization", &bearer)])
+        .await;
+    assert_eq!(me.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn viewer_is_read_only() {
+    let app = app();
+    let admin = app.setup_admin().await;
+
+    let created = app
+        .call(
+            "POST",
+            "/api/v1/users",
+            r#"{"username":"viewer","password":"viewer-password","role":"viewer"}"#,
+            &[("Authorization", &admin)],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    assert_eq!(created.json()["role"], "viewer");
+
+    let login = app
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            r#"{"username":"viewer","password":"viewer-password"}"#,
+            &[],
+        )
+        .await;
+    let viewer = format!("Bearer {}", login.json()["token"].as_str().unwrap());
+    let viewer_headers = [("Authorization", viewer.as_str())];
+
+    // Allowed: health + stored data.
     assert_eq!(
-        response.headers,
-        vec![("Location".to_string(), "/docs".to_string())]
+        app.call("GET", "/health", "", &viewer_headers).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.call("GET", "/api/v1/stored/devices", "", &viewer_headers)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.call("GET", "/api/v1/stored/attendance", "", &viewer_headers)
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    // Forbidden: device operations and management.
+    for (method, target, body) in [
+        ("POST", "/api/v1/devices/probe", r#"{"ip":"192.168.1.201"}"#),
+        ("GET", "/api/v1/devices", ""),
+        ("GET", "/api/v1/attendance?ip=192.168.1.201", ""),
+        ("GET", "/api/v1/users", ""),
+        (
+            "POST",
+            "/api/v1/users",
+            r#"{"username":"x","password":"x-password"}"#,
+        ),
+        ("GET", "/api/v1/api-keys", ""),
+        ("GET", "/api/v1/audit-log", ""),
+    ] {
+        let response = app.call(method, target, body, &viewer_headers).await;
+        assert_eq!(response.status, StatusCode::FORBIDDEN, "{method} {target}");
+    }
+}
+
+#[tokio::test]
+async fn api_key_lifecycle_over_http() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let admin_headers = [("Authorization", admin.as_str())];
+
+    let created = app
+        .call(
+            "POST",
+            "/api/v1/api-keys",
+            r#"{"name":"payroll","role":"viewer"}"#,
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let key = created.json()["key"].as_str().unwrap().to_string();
+    assert!(key.starts_with("zk_"));
+    let key_id = created.json()["id"].as_i64().unwrap();
+
+    // The list never shows the plaintext or hash.
+    let list = app
+        .call("GET", "/api/v1/api-keys", "", &admin_headers)
+        .await;
+    assert_eq!(list.json()["api_keys"][0]["name"], "payroll");
+    assert!(!list.text().contains(&key));
+
+    // Viewer key: health ok, device op forbidden. Both header forms work.
+    assert_eq!(
+        app.call("GET", "/health", "", &[("X-Api-Key", &key)])
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let bearer = format!("Bearer {key}");
+    assert_eq!(
+        app.call("GET", "/api/v1/devices", "", &[("Authorization", &bearer)])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+
+    // Revoke → 401 from then on.
+    let revoked = app
+        .call(
+            "DELETE",
+            &format!("/api/v1/api-keys/{key_id}"),
+            "",
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(revoked.status, StatusCode::OK);
+    assert_eq!(
+        app.call("GET", "/health", "", &[("X-Api-Key", &key)])
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
     );
 }
 
-#[test]
-fn docs_are_exempt_from_token_but_api_is_not() {
-    let service = service(StubGateway::default());
-    let config = config(Some("s3cret"));
-    for target in ["/docs", "/openapi.json", "/"] {
-        let response = route(&Request::new("GET", target, ""), &config, &service);
-        assert_ne!(response.status, 401, "target: {target}");
-    }
-    let health = route(&Request::new("GET", "/health", ""), &config, &service);
-    assert_eq!(health.status, 401);
+#[tokio::test]
+async fn user_management_guards() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let admin_headers = [("Authorization", admin.as_str())];
+
+    // Duplicate username → 409; bad role → 400.
+    let duplicate = app
+        .call(
+            "POST",
+            "/api/v1/users",
+            r#"{"username":"admin","password":"another-password"}"#,
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(duplicate.status, StatusCode::CONFLICT);
+    let bad_role = app
+        .call(
+            "POST",
+            "/api/v1/users",
+            r#"{"username":"root","password":"root-password","role":"root"}"#,
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(bad_role.status, StatusCode::BAD_REQUEST);
+
+    // The only admin cannot delete themselves / the last admin.
+    let users = app.call("GET", "/api/v1/users", "", &admin_headers).await;
+    let admin_id = users.json()["users"][0]["id"].as_i64().unwrap();
+    let self_delete = app
+        .call(
+            "DELETE",
+            &format!("/api/v1/users/{admin_id}"),
+            "",
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(self_delete.status, StatusCode::BAD_REQUEST);
+
+    // Unknown user → 404.
+    let missing = app
+        .call("DELETE", "/api/v1/users/9999", "", &admin_headers)
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
 
-#[test]
-fn docs_disabled_returns_404() {
-    let service = service(StubGateway::default());
-    let config = HttpConfig {
-        token: None,
-        docs_enabled: false,
-    };
-    for target in ["/docs", "/openapi.json", "/"] {
-        let response = route(&Request::new("GET", target, ""), &config, &service);
-        assert_eq!(response.status, 404, "target: {target}");
+#[tokio::test]
+async fn device_operations_persist_and_deduplicate() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let admin_headers = [("Authorization", admin.as_str())];
+
+    // Probe persists device + employees.
+    let probe = app
+        .call(
+            "POST",
+            "/api/v1/devices/probe",
+            r#"{"ip":"192.168.1.201"}"#,
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(probe.status, StatusCode::OK);
+    let stored = app
+        .call("GET", "/api/v1/stored/devices", "", &admin_headers)
+        .await;
+    assert_eq!(stored.json()["count"], 1);
+    assert_eq!(stored.json()["devices"][0]["serial"], "STUB123");
+
+    // Attendance download persists; a second download adds nothing.
+    for _ in 0..2 {
+        let download = app
+            .call(
+                "GET",
+                "/api/v1/attendance?ip=192.168.1.201",
+                "",
+                &admin_headers,
+            )
+            .await;
+        assert_eq!(download.status, StatusCode::OK);
+        assert_eq!(download.json()["count"], 3);
     }
-    // API endpoints are unaffected.
-    let health = route(&Request::new("GET", "/health", ""), &config, &service);
-    assert_eq!(health.status, 200);
+    let stored = app
+        .call("GET", "/api/v1/stored/attendance", "", &admin_headers)
+        .await;
+    assert_eq!(stored.json()["total"], 3);
+    assert_eq!(stored.json()["records"][0]["user_name"], "An");
+    assert_eq!(stored.json()["records"][0]["source"], "history");
+
+    // Filters + paging on stored data.
+    let filtered = app
+        .call(
+            "GET",
+            "/api/v1/stored/attendance?from=2026-12-15&to=2026-12-23&limit=1&offset=1",
+            "",
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(filtered.json()["total"], 2);
+    assert_eq!(filtered.json()["count"], 1);
+    let bad_limit = app
+        .call(
+            "GET",
+            "/api/v1/stored/attendance?limit=0",
+            "",
+            &admin_headers,
+        )
+        .await;
+    assert_eq!(bad_limit.status, StatusCode::BAD_REQUEST);
 }
 
-#[test]
-fn docs_wrong_method_returns_405() {
-    for target in ["/docs", "/openapi.json", "/"] {
-        let response = route(
-            &Request::new("POST", target, ""),
-            &config(None),
-            &service(StubGateway::default()),
-        );
-        assert_eq!(response.status, 405, "target: {target}");
-        assert_eq!(
-            response.headers,
-            vec![("Allow".to_string(), "GET".to_string())]
+#[tokio::test]
+async fn audit_log_records_actions_without_secrets() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let admin_headers = [("Authorization", admin.as_str())];
+
+    app.call(
+        "POST",
+        "/api/v1/auth/login",
+        r#"{"username":"admin","password":"wrong-password"}"#,
+        &[],
+    )
+    .await;
+    app.call(
+        "POST",
+        "/api/v1/devices/probe",
+        r#"{"ip":"192.168.1.201"}"#,
+        &admin_headers,
+    )
+    .await;
+    app.call(
+        "POST",
+        "/api/v1/api-keys",
+        r#"{"name":"payroll","role":"admin"}"#,
+        &admin_headers,
+    )
+    .await;
+
+    let audit = app
+        .call("GET", "/api/v1/audit-log?limit=50", "", &admin_headers)
+        .await;
+    assert_eq!(audit.status, StatusCode::OK);
+    let audit_json = audit.json();
+    let actions: Vec<&str> = audit_json["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["action"].as_str().unwrap())
+        .collect();
+    for expected in ["setup", "login_failed", "probe", "api_key_created"] {
+        assert!(
+            actions.contains(&expected),
+            "missing {expected}: {actions:?}"
         );
     }
+    assert!(!audit.text().contains("admin-password"));
+    assert!(!audit.text().contains("zk_"));
 }
