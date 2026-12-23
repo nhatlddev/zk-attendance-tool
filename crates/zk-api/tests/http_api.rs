@@ -399,8 +399,15 @@ async fn spa_index_served_at_root_and_docs() {
             Some("text/html; charset=utf-8")
         );
         let html = response.text();
-        assert!(html.contains("<div id=\"root\">"), "SPA root missing");
-        assert!(html.contains("/assets/"), "hashed asset reference missing");
+        assert!(html.contains("<div id=\"root\""), "SPA root missing");
+        assert!(html.contains("/assets/"), "asset reference missing");
+        // Browser auto-translate must not mangle the UI (own i18n).
+        assert!(html.contains("translate=\"no\""), "translate=no missing");
+        assert!(
+            html.contains("content=\"notranslate\""),
+            "notranslate meta missing"
+        );
+        assert!(html.contains("notranslate"), "notranslate class missing");
         assert!(!html.contains("http://"), "external http in index");
         assert!(!html.contains("https://"), "external https in index");
         assert_eq!(response.header("x-content-type-options"), Some("nosniff"));
@@ -415,9 +422,9 @@ async fn spa_index_served_at_root_and_docs() {
 }
 
 #[tokio::test]
-async fn spa_assets_served_with_mime_and_immutable_cache() {
+async fn spa_assets_served_with_mime_and_etag_revalidation() {
     let html = app().get("/").await.text();
-    // Extract the hashed JS entry referenced by index.html.
+    // Extract the JS entry referenced by index.html (stable name).
     let start = html.find("/assets/").expect("asset path") + 1;
     let end = html[start..].find('"').expect("asset path end") + start;
     let asset_path = format!("/{}", &html[start..end]);
@@ -426,9 +433,23 @@ async fn spa_assets_served_with_mime_and_immutable_cache() {
     assert!(response
         .header("content-type")
         .is_some_and(|ct| ct.contains("javascript") || ct.contains("css")));
-    assert!(response
-        .header("cache-control")
-        .is_some_and(|cc| cc.contains("immutable")));
+    // Stable filenames: no immutable caching; ETag revalidation.
+    assert_eq!(response.header("cache-control"), Some("no-cache"));
+    let etag = response.header("etag").expect("etag header").to_string();
+    assert!(etag.starts_with('"') && etag.ends_with('"'));
+    let revalidated = app()
+        .call("GET", &asset_path, "", &[("If-None-Match", &etag)])
+        .await;
+    assert_eq!(revalidated.status, StatusCode::NOT_MODIFIED);
+    assert!(revalidated.body.is_empty());
+    assert_eq!(revalidated.header("etag"), Some(etag.as_str()));
+    assert_eq!(revalidated.header("cache-control"), Some("no-cache"));
+    // A stale ETag gets the full body again.
+    let stale = app()
+        .call("GET", &asset_path, "", &[("If-None-Match", "\"stale\"")])
+        .await;
+    assert_eq!(stale.status, StatusCode::OK);
+    assert!(!stale.body.is_empty());
     let missing = app().get("/assets/nope-404.js").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
@@ -437,7 +458,7 @@ async fn spa_assets_served_with_mime_and_immutable_cache() {
 async fn spa_fallback_serves_index_for_client_routes() {
     let response = app().get("/some/client/route").await;
     assert_eq!(response.status, StatusCode::OK);
-    assert!(response.text().contains("<div id=\"root\">"));
+    assert!(response.text().contains("<div id=\"root\""));
 }
 
 #[tokio::test]
@@ -455,6 +476,7 @@ async fn openapi_spec_is_valid_and_complete() {
         "/api/v1/devices/probe",
         "/api/v1/devices",
         "/api/v1/attendance",
+        "/api/v1/auth/setup-status",
         "/api/v1/auth/setup",
         "/api/v1/auth/login",
         "/api/v1/auth/logout",
@@ -528,6 +550,31 @@ async fn docs_wrong_method_returns_405() {
 }
 
 // ---- Phase 1: auth, RBAC, persistence, audit ----
+
+#[tokio::test]
+async fn setup_status_public_and_flips_after_setup() {
+    let app = app();
+    // Public, no credentials: wizard should show on a fresh install.
+    let before = app.get("/api/v1/auth/setup-status").await;
+    assert_eq!(before.status, StatusCode::OK);
+    assert_eq!(before.json()["needs_setup"], true);
+    // Wrong method is a 405 with Allow, like other public routes.
+    let wrong = app.call("POST", "/api/v1/auth/setup-status", "", &[]).await;
+    assert_eq!(wrong.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(wrong.header("allow"), Some("GET"));
+
+    app.setup_admin().await;
+    let after = app.get("/api/v1/auth/setup-status").await;
+    assert_eq!(after.status, StatusCode::OK);
+    assert_eq!(after.json()["needs_setup"], false);
+
+    // Legacy-token-only deployment: still needs_setup until a real
+    // account exists (wizard stays useful), endpoint stays public.
+    let token_app = app_with(StubGateway::default(), Some("legacy-secret"), true);
+    let status = token_app.get("/api/v1/auth/setup-status").await;
+    assert_eq!(status.status, StatusCode::OK);
+    assert_eq!(status.json()["needs_setup"], true);
+}
 
 #[tokio::test]
 async fn setup_login_me_logout_flow() {

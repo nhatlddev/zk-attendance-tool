@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Button, Layout, Menu, Space, Typography } from 'antd';
+import { Button, Layout, Menu, Space, Typography, theme as antTheme } from 'antd';
 import { BookOutlined, ClockCircleFilled, DashboardOutlined, DesktopOutlined, MenuFoldOutlined, MenuUnfoldOutlined, ScheduleOutlined, SettingOutlined, TeamOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useAuth } from '../auth/AuthContext'; import { useI18n } from '../i18n';
 import { LanguageMenu, ThemeMenu, UserMenu } from './HeaderControls';
@@ -8,6 +8,7 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 interface Props { page: Page; setPage: (p: Page) => void; prefetch: (p: Page) => void; theme: ThemeMode; setTheme: (t: ThemeMode) => void; children: ReactNode }
 export default function AppLayout({ page, setPage, prefetch, theme, setTheme, children }: Props) {
   const { t } = useI18n(); const auth = useAuth(); const [collapsed, setCollapsed] = useState(false);
+  const { token } = antTheme.useToken();
   const item = (key: Page, icon: ReactNode, label: string) => ({
     key, icon, label: <span onMouseEnter={() => prefetch(key)} onFocus={() => prefetch(key)}>{label}</span>,
   });
@@ -20,7 +21,7 @@ export default function AppLayout({ page, setPage, prefetch, theme, setTheme, ch
     ...(auth.me?.role === 'admin' ? [item('admin', <SettingOutlined />, t('navAdmin'))] : []),
     item('docs', <BookOutlined />, t('navDocs')),
   ];
-  return <Layout style={{ minHeight: '100vh' }}>
+  return <Layout className="app-shell">
     <Layout.Sider collapsible collapsed={collapsed} trigger={null} breakpoint="lg" width={240} className="app-sider">
       <div className="brand">
         <span className="brand-mark"><ClockCircleFilled /></span>
@@ -28,8 +29,8 @@ export default function AppLayout({ page, setPage, prefetch, theme, setTheme, ch
       </div>
       <Menu theme="dark" mode="inline" selectedKeys={[page]} items={items} onClick={(e) => setPage(e.key as Page)} />
     </Layout.Sider>
-    <Layout>
-      <Layout.Header className="app-header">
+    <Layout className="app-main">
+      <Layout.Header className="app-header" style={{ background: token.colorBgContainer }}>
         <Space>
           <Button type="text" icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setCollapsed(!collapsed)} />
           <Typography.Text strong className="header-title">{t(`nav${page[0].toUpperCase()}${page.slice(1)}`)}</Typography.Text>

@@ -179,6 +179,7 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 | `GET /` | public | Embedded dashboard SPA (vi/en/zh-CN/zh-TW): overview, devices, live trace, attendance explorer + monthly summary, Excel/CSV export, employees, admin. React + Ant Design, embedded, works offline |
 | `GET /docs` | public | Detailed multilingual guide (vi/en/zh-CN/zh-TW) with live try-it panels (same React app, works offline) |
 | `GET /openapi.json` | public | OpenAPI 3.0 description of this API |
+| `GET /api/v1/auth/setup-status` | public | `{"needs_setup": bool}` — true while no account exists; drives the dashboard's first-run setup wizard |
 | `POST /api/v1/auth/setup` | public, once | Create the first admin; returns a session token + cookie (409 after setup) |
 | `POST /api/v1/auth/login` | public | Username/password → session token + cookie |
 | `POST /api/v1/auth/logout` | any | Invalidate the session |

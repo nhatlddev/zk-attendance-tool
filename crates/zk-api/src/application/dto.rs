@@ -71,6 +71,13 @@ pub struct CredentialsRequest {
     pub password: String,
 }
 
+/// `GET /api/v1/auth/setup-status` response: whether the first-run
+/// setup wizard should be shown (no account exists yet).
+#[derive(Debug, Serialize)]
+pub struct SetupStatusResponse {
+    pub needs_setup: bool,
+}
+
 /// Public view of one login account (never carries the password hash).
 #[derive(Debug, Serialize)]
 pub struct AccountDto {

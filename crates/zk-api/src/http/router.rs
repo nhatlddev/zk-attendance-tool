@@ -8,8 +8,9 @@
 //!
 //! `/` (dashboard), `/docs` and `/openapi.json` are public: they
 //! contain no data, and the docs page must load before the user can
-//! enter credentials. `POST /api/v1/auth/login` and
-//! `POST /api/v1/auth/setup` are public by necessity (setup only works
+//! enter credentials. `POST /api/v1/auth/login`,
+//! `POST /api/v1/auth/setup` and `GET /api/v1/auth/setup-status` are
+//! public by necessity (setup only works
 //! once, before any account exists). Everything else requires
 //! credentials once setup is complete; see
 //! [`crate::application::auth`]. With docs disabled
@@ -53,6 +54,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/openapi.json", any(handlers::openapi_spec))
         .route("/assets/{*path}", any(handlers::web_asset))
         // Public auth entry points.
+        .route("/api/v1/auth/setup-status", any(handlers::setup_status))
         .route("/api/v1/auth/setup", any(handlers::setup))
         .route("/api/v1/auth/login", any(handlers::login))
         // Authenticated endpoints (role rules live in the handlers).

@@ -7,6 +7,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- First-run setup wizard in the dashboard (welcome/language/theme,
+  create admin, done) driven by the new public
+  `GET /api/v1/auth/setup-status`; fixed sidebar/header while only
+  the content scrolls; `translate="no"` so browser auto-translate
+  cannot mangle the UI; stable (unhashed) frontend asset filenames
+  with ETag revalidation instead of immutable hashed files.
 - Web UI polish: no loading flash on first tab switch (idle/hover
   prefetch of page chunks, Suspense inside the layout), icon-rich
   header (language/theme/user menus), brand mark, page headers and

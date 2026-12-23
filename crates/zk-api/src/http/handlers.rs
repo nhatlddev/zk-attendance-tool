@@ -29,8 +29,8 @@ use super::query::{param, parse_query};
 use super::response::Response;
 use super::router::AppState;
 use crate::application::dto::{
-    CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, ProbeRequest, StatusResponse,
-    SyncRequest,
+    CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, ProbeRequest, SetupStatusResponse,
+    StatusResponse, SyncRequest,
 };
 use crate::application::Principal;
 use crate::error::ApiError;
@@ -119,6 +119,21 @@ fn docs_route(
 }
 
 // ---- auth entry points ----
+
+/// Public: tells the SPA whether to show the first-run setup wizard
+/// instead of the login form. Reveals only "no account exists yet",
+/// which the one-time setup endpoint already implies.
+pub async fn setup_status(State(state): State<AppState>, method: Method) -> Response {
+    render(
+        async {
+            require_method(&method, "GET")?;
+            Ok(Response::ok(SetupStatusResponse {
+                needs_setup: state.auth.needs_setup()?,
+            }))
+        }
+        .await,
+    )
+}
 
 pub async fn setup(State(state): State<AppState>, method: Method, body: Bytes) -> Response {
     render(
@@ -435,11 +450,15 @@ pub async fn audit_log(
 
 /// Unknown paths: authentication first (401 beats 404, as before),
 /// then the uniform 404 body.
-pub async fn web_asset(Path(path): Path<String>, method: Method) -> Response {
+pub async fn web_asset(Path(path): Path<String>, method: Method, headers: HeaderMap) -> Response {
     render(
         async {
             require_method(&method, "GET")?;
-            docs::web_asset(&path).ok_or_else(|| ApiError::NotFound(format!("/assets/{path}")))
+            let if_none_match = headers
+                .get(axum::http::header::IF_NONE_MATCH)
+                .and_then(|value| value.to_str().ok());
+            docs::web_asset(&path, if_none_match)
+                .ok_or_else(|| ApiError::NotFound(format!("/assets/{path}")))
         }
         .await,
     )

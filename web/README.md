@@ -21,11 +21,13 @@ cd web && npm install && npm run dev
 cd web && npm ci && npm run build   # typecheck + vite build
 ```
 
-Output goes to `crates/zk-api/assets/web/` (index.html + hashed
-assets) and is committed, so `cargo run -p zk-api` works without
-Node. `crates/zk-api/build.rs` embeds that directory into the
-binary; `/` and `/docs` serve the SPA, `/assets/*` the hashed
-files with immutable caching.
+Output goes to `crates/zk-api/assets/web/` (index.html + assets
+with stable, unhashed filenames, so rebuilds overwrite the same
+files instead of churning git history) and is committed, so
+`cargo run -p zk-api` works without Node.
+`crates/zk-api/build.rs` embeds that directory into the binary;
+`/` and `/docs` serve the SPA, `/assets/*` the asset files with
+ETag + `Cache-Control: no-cache` revalidation (304 when unchanged).
 
 Checks: `npm run typecheck`, `npm run check-i18n` (locale key
 parity across the 4 languages).
