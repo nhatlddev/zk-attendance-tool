@@ -1,47 +1,458 @@
-//! Thin endpoint handlers: parse HTTP input into DTOs, call the
-//! application service, map the result onto a [`Response`].
-//! Validation and business rules live in the service, not here.
+//! Thin endpoint handlers: extract HTTP input, authenticate, check the
+//! role, call the application service, map the result onto a
+//! [`Response`]. Validation and business rules live in the application
+//! layer, not here.
+//!
+//! Role matrix (enforced here, documented in `docs/architecture.md`):
+//!
+//! | Endpoint group                                   | Viewer | Admin |
+//! |--------------------------------------------------|--------|-------|
+//! | `GET /health`, `GET /api/v1/auth/me`, logout     |   ✓    |   ✓   |
+//! | `GET /api/v1/stored/*` (persisted data)          |   ✓    |   ✓   |
+//! | probe / scan / attendance download (device ops)  |   ✗    |   ✓   |
+//! | users, API keys, audit log (management)          |   ✗    |   ✓   |
+//!
+//! Blocking work (device sessions, Argon2 password hashing, SQLite)
+//! runs on `spawn_blocking` so the async runtime never stalls.
 
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Method, Uri};
+use serde::de::DeserializeOwned;
+
+use super::auth::{cleared_session_cookie, extract_credentials, session_cookie};
+use super::docs;
 use super::query::{param, parse_query};
-use super::request::Request;
 use super::response::Response;
-use crate::application::dto::ProbeRequest;
-use crate::application::DeviceService;
+use super::router::AppState;
+use crate::application::dto::{
+    CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, ProbeRequest, StatusResponse,
+};
+use crate::application::Principal;
 use crate::error::ApiError;
-use crate::ports::DeviceGateway;
 
-pub fn health<G: DeviceGateway>(service: &DeviceService<G>) -> Result<Response, ApiError> {
-    Ok(Response::ok(service.health()))
+/// Authenticate the request; 401 when credentials are missing/invalid.
+fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
+    state.auth.authenticate(&extract_credentials(headers))
 }
 
-pub fn probe<G: DeviceGateway>(
-    request: &Request,
-    service: &DeviceService<G>,
-) -> Result<Response, ApiError> {
-    let body: ProbeRequest = serde_json::from_slice(&request.body)
-        .map_err(|err| ApiError::bad_request(format!("invalid JSON body: {err}")))?;
-    Ok(Response::ok(service.probe(body)?))
+/// Authenticate and require the admin role (403 for viewers).
+fn authenticate_admin(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
+    let principal = authenticate(state, headers)?;
+    principal.require_admin()?;
+    Ok(principal)
 }
 
-pub fn devices<G: DeviceGateway>(
-    request: &Request,
-    service: &DeviceService<G>,
-) -> Result<Response, ApiError> {
-    let params = parse_query(&request.query)?;
-    let result = service.scan(param(&params, "range"), param(&params, "port"))?;
-    Ok(Response::ok(result))
+fn require_method(method: &Method, allowed: &'static str) -> Result<(), ApiError> {
+    if method.as_str() == allowed {
+        Ok(())
+    } else {
+        Err(ApiError::MethodNotAllowed(allowed))
+    }
 }
 
-pub fn attendance<G: DeviceGateway>(
-    request: &Request,
-    service: &DeviceService<G>,
+/// Parse a JSON request body with the pre-axum error wording.
+fn parse_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
+    serde_json::from_slice(body)
+        .map_err(|err| ApiError::bad_request(format!("invalid JSON body: {err}")))
+}
+
+/// Run a blocking use-case off the async runtime.
+async fn blocking<T, F>(work: F) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, ApiError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|err| ApiError::internal(format!("background task failed: {err}")))?
+}
+
+/// Map a use-case result onto a response, rendering errors uniformly.
+fn render(result: Result<Response, ApiError>) -> Response {
+    result.unwrap_or_else(|err| Response::from_error(&err))
+}
+
+// ---- public docs routes ----
+
+pub async fn root(State(state): State<AppState>, method: Method) -> Response {
+    render(docs_route(&state, &method, "/", || {
+        Response::redirect("/docs")
+    }))
+}
+
+pub async fn docs_page(State(state): State<AppState>, method: Method) -> Response {
+    render(docs_route(&state, &method, "/docs", docs::docs_page))
+}
+
+pub async fn openapi_spec(State(state): State<AppState>, method: Method) -> Response {
+    render(docs_route(
+        &state,
+        &method,
+        "/openapi.json",
+        docs::openapi_spec,
+    ))
+}
+
+/// Docs routes are 404 when disabled, 405 on the wrong method.
+fn docs_route(
+    state: &AppState,
+    method: &Method,
+    path: &str,
+    serve: impl FnOnce() -> Response,
 ) -> Result<Response, ApiError> {
-    let params = parse_query(&request.query)?;
-    let result = service.attendance(
-        param(&params, "ip"),
-        param(&params, "port"),
-        param(&params, "from"),
-        param(&params, "to"),
-    )?;
-    Ok(Response::ok(result))
+    if !state.docs_enabled {
+        return Err(ApiError::NotFound(path.to_string()));
+    }
+    require_method(method, "GET")?;
+    Ok(serve())
+}
+
+// ---- auth entry points ----
+
+pub async fn setup(State(state): State<AppState>, method: Method, body: Bytes) -> Response {
+    render(
+        async {
+            require_method(&method, "POST")?;
+            let request: CredentialsRequest = parse_body(&body)?;
+            let auth = Arc::clone(&state.auth);
+            let outcome =
+                blocking(move || auth.setup(&request.username, &request.password)).await?;
+            Ok(login_response(outcome, true))
+        }
+        .await,
+    )
+}
+
+pub async fn login(State(state): State<AppState>, method: Method, body: Bytes) -> Response {
+    render(
+        async {
+            require_method(&method, "POST")?;
+            let request: CredentialsRequest = parse_body(&body)?;
+            let auth = Arc::clone(&state.auth);
+            let outcome =
+                blocking(move || auth.login(&request.username, &request.password)).await?;
+            Ok(login_response(outcome, false))
+        }
+        .await,
+    )
+}
+
+/// Login/setup payload plus the browser session cookie.
+fn login_response(outcome: crate::application::auth::LoginOutcome, created: bool) -> Response {
+    let cookie = session_cookie(&outcome.token);
+    let response = if created {
+        Response::created(outcome.into_response())
+    } else {
+        Response::ok(outcome.into_response())
+    };
+    response.with_header("Set-Cookie", &cookie)
+}
+
+pub async fn logout(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    render(
+        async {
+            let principal = authenticate(&state, &headers)?;
+            require_method(&method, "POST")?;
+            let credentials = extract_credentials(&headers);
+            state.auth.logout(&principal, &credentials)?;
+            Ok(Response::ok(StatusResponse { status: "ok" })
+                .with_header("Set-Cookie", &cleared_session_cookie()))
+        }
+        .await,
+    )
+}
+
+pub async fn me(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    render(
+        async {
+            let principal = authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            Ok(Response::ok(state.auth.me(&principal)))
+        }
+        .await,
+    )
+}
+
+// ---- device operations (admin) ----
+
+pub async fn health(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            Ok(Response::ok(state.devices.health()))
+        }
+        .await,
+    )
+}
+
+pub async fn probe(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "POST")?;
+            let request: ProbeRequest = parse_body(&body)?;
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let result = blocking(move || devices.probe(&actor, request)).await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+pub async fn devices(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let range = param(&params, "range").map(str::to_string);
+            let port = param(&params, "port").map(str::to_string);
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let result =
+                blocking(move || devices.scan(&actor, range.as_deref(), port.as_deref())).await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+pub async fn attendance(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let ip = param(&params, "ip").map(str::to_string);
+            let port = param(&params, "port").map(str::to_string);
+            let from = param(&params, "from").map(str::to_string);
+            let to = param(&params, "to").map(str::to_string);
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let result = blocking(move || {
+                devices.attendance(
+                    &actor,
+                    ip.as_deref(),
+                    port.as_deref(),
+                    from.as_deref(),
+                    to.as_deref(),
+                )
+            })
+            .await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+// ---- stored data (viewer and up) ----
+
+pub async fn stored_devices(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            Ok(Response::ok(state.devices.stored_devices()?))
+        }
+        .await,
+    )
+}
+
+pub async fn stored_attendance(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let result = state.devices.stored_attendance(
+                param(&params, "from"),
+                param(&params, "to"),
+                param(&params, "ip"),
+                param(&params, "user_id"),
+                param(&params, "limit"),
+                param(&params, "offset"),
+            )?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+// ---- management (admin) ----
+
+pub async fn users(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            match method.as_str() {
+                "GET" => Ok(Response::ok(state.auth.list_users()?)),
+                "POST" => {
+                    let request: CreateUserRequest = parse_body(&body)?;
+                    let auth = Arc::clone(&state.auth);
+                    let actor = principal.actor.clone();
+                    let created = blocking(move || {
+                        auth.create_user(
+                            &actor,
+                            &request.username,
+                            &request.password,
+                            request.role.as_deref(),
+                        )
+                    })
+                    .await?;
+                    Ok(Response::created(created))
+                }
+                _ => Err(ApiError::MethodNotAllowed("GET, POST")),
+            }
+        }
+        .await,
+    )
+}
+
+pub async fn user_by_id(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "DELETE")?;
+            let id = parse_id(&id, "user")?;
+            state.auth.delete_user(&principal, id)?;
+            Ok(Response::ok(StatusResponse { status: "ok" }))
+        }
+        .await,
+    )
+}
+
+pub async fn api_keys(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            match method.as_str() {
+                "GET" => Ok(Response::ok(state.auth.list_api_keys()?)),
+                "POST" => {
+                    let request: CreateApiKeyRequest = parse_body(&body)?;
+                    let created = state.auth.create_api_key(
+                        &principal.actor,
+                        &request.name,
+                        request.role.as_deref(),
+                    )?;
+                    Ok(Response::created(created))
+                }
+                _ => Err(ApiError::MethodNotAllowed("GET, POST")),
+            }
+        }
+        .await,
+    )
+}
+
+pub async fn api_key_by_id(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers)?;
+            require_method(&method, "DELETE")?;
+            let id = parse_id(&id, "api key")?;
+            state.auth.revoke_api_key(&principal.actor, id)?;
+            Ok(Response::ok(StatusResponse { status: "ok" }))
+        }
+        .await,
+    )
+}
+
+pub async fn audit_log(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            authenticate_admin(&state, &headers)?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let limit = parse_page(param(&params, "limit"), "limit", 200)?;
+            let offset = parse_page(param(&params, "offset"), "offset", 0)?;
+            Ok(Response::ok(state.auth.audit_log(limit, offset)?))
+        }
+        .await,
+    )
+}
+
+/// Unknown paths: authentication first (401 beats 404, as before),
+/// then the uniform 404 body.
+pub async fn unknown_path(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers)?;
+            Err(ApiError::NotFound(uri.path().to_string()))
+        }
+        .await,
+    )
+}
+
+fn parse_id(raw: &str, what: &str) -> Result<i64, ApiError> {
+    raw.parse()
+        .map_err(|_| ApiError::bad_request(format!("invalid {what} id: {raw}")))
+}
+
+fn parse_page(raw: Option<&str>, name: &str, default: u32) -> Result<u32, ApiError> {
+    match raw {
+        None => Ok(default),
+        Some(raw) => {
+            let value: u32 = raw
+                .trim()
+                .parse()
+                .map_err(|_| ApiError::bad_request(format!("invalid {name}: {raw}")))?;
+            if name == "limit" && (value == 0 || value > 5_000) {
+                return Err(ApiError::bad_request("limit must be between 1 and 5000"));
+            }
+            Ok(value)
+        }
+    }
 }

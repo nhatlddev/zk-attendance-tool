@@ -2,8 +2,8 @@
 //!
 //! Both assets are compiled into the binary with `include_str!`, so the
 //! docs work offline with no CDN or extra files to deploy. The page and
-//! spec contain no data, so these routes are exempt from `X-Api-Key`
-//! (the page must load before the user can type the key); the API
+//! spec contain no data, so these routes are exempt from authentication
+//! (the page must load before the user can enter credentials); the API
 //! endpoints it calls still enforce auth. Set `ZK_API_DOCS=off` to
 //! disable both routes entirely.
 

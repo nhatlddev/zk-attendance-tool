@@ -2,10 +2,12 @@
 //!
 //! Field names here are the wire format; changing them is a breaking API
 //! change. Device and record payloads reuse the `zk-core` model types,
-//! which already define the JSON shape clients consume.
+//! which already define the JSON shape clients consume; stored-data
+//! payloads reuse the `zk-store` model types for the same reason.
 
 use serde::{Deserialize, Serialize};
 use zk_core::model::{AttendanceRecord, DeviceInfo};
+use zk_store::{ApiKeyRecord, AuditEntry, Role, StoredAttendance, StoredDevice, User};
 
 /// `GET /health` response.
 #[derive(Debug, Serialize)]
@@ -23,7 +25,7 @@ pub struct ProbeRequest {
 
 /// One user stored on a device.
 #[derive(Debug, Serialize)]
-pub struct UserDto {
+pub struct DeviceUserDto {
     pub user_id: String,
     pub name: String,
 }
@@ -32,7 +34,7 @@ pub struct UserDto {
 #[derive(Debug, Serialize)]
 pub struct ProbeResponse {
     pub device: DeviceInfo,
-    pub users: Vec<UserDto>,
+    pub users: Vec<DeviceUserDto>,
 }
 
 /// `GET /api/v1/devices` response.
@@ -55,4 +57,148 @@ pub struct AttendanceResponse {
     pub count: usize,
     pub truncated: bool,
     pub records: Vec<AttendanceRecord>,
+}
+
+// ---- auth & account management ----
+
+/// `POST /api/v1/auth/login` and `POST /api/v1/auth/setup` body.
+#[derive(Debug, Deserialize)]
+pub struct CredentialsRequest {
+    pub username: String,
+    pub password: String,
+}
+
+/// Public view of one login account (never carries the password hash).
+#[derive(Debug, Serialize)]
+pub struct AccountDto {
+    pub id: i64,
+    pub username: String,
+    pub role: Role,
+    pub created_at: String,
+    pub disabled: bool,
+}
+
+impl From<&User> for AccountDto {
+    fn from(user: &User) -> Self {
+        Self {
+            id: user.id,
+            username: user.username.clone(),
+            role: user.role,
+            created_at: user.created_at.clone(),
+            disabled: user.disabled,
+        }
+    }
+}
+
+/// `POST /api/v1/auth/login` / `setup` response. The token is also set
+/// as an `HttpOnly` session cookie for browser clients.
+#[derive(Debug, Serialize)]
+pub struct LoginResponse {
+    pub token: String,
+    pub user: AccountDto,
+}
+
+/// `GET /api/v1/auth/me` response: who the presented credentials are.
+/// `user` is present only for session logins (not API keys / legacy
+/// token / anonymous localhost mode).
+#[derive(Debug, Serialize)]
+pub struct MeResponse {
+    pub actor: String,
+    pub role: Role,
+    pub user: Option<AccountDto>,
+}
+
+/// `POST /api/v1/users` body. `role` defaults to `viewer`.
+#[derive(Debug, Deserialize)]
+pub struct CreateUserRequest {
+    pub username: String,
+    pub password: String,
+    pub role: Option<String>,
+}
+
+/// `GET /api/v1/users` response.
+#[derive(Debug, Serialize)]
+pub struct UsersResponse {
+    pub users: Vec<AccountDto>,
+}
+
+/// Public view of one API key (never carries the key hash).
+#[derive(Debug, Serialize)]
+pub struct ApiKeyDto {
+    pub id: i64,
+    pub name: String,
+    pub role: Role,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+    pub revoked: bool,
+}
+
+impl From<&ApiKeyRecord> for ApiKeyDto {
+    fn from(key: &ApiKeyRecord) -> Self {
+        Self {
+            id: key.id,
+            name: key.name.clone(),
+            role: key.role,
+            created_at: key.created_at.clone(),
+            last_used_at: key.last_used_at.clone(),
+            revoked: key.revoked,
+        }
+    }
+}
+
+/// `POST /api/v1/api-keys` body. `role` defaults to `viewer`.
+#[derive(Debug, Deserialize)]
+pub struct CreateApiKeyRequest {
+    pub name: String,
+    pub role: Option<String>,
+}
+
+/// `POST /api/v1/api-keys` response: the plaintext `key` is shown
+/// exactly once, here; only its hash is stored.
+#[derive(Debug, Serialize)]
+pub struct CreateApiKeyResponse {
+    #[serde(flatten)]
+    pub api_key: ApiKeyDto,
+    pub key: String,
+}
+
+/// `GET /api/v1/api-keys` response.
+#[derive(Debug, Serialize)]
+pub struct ApiKeysResponse {
+    pub api_keys: Vec<ApiKeyDto>,
+}
+
+/// Simple acknowledgement body (`{"status": "ok"}`).
+#[derive(Debug, Serialize)]
+pub struct StatusResponse {
+    pub status: &'static str,
+}
+
+// ---- stored data ----
+
+/// `GET /api/v1/stored/devices` response.
+#[derive(Debug, Serialize)]
+pub struct StoredDevicesResponse {
+    pub count: usize,
+    pub devices: Vec<StoredDevice>,
+}
+
+/// `GET /api/v1/stored/attendance` response (one page plus total).
+#[derive(Debug, Serialize)]
+pub struct StoredAttendanceResponse {
+    /// Total rows matching the filters.
+    pub total: i64,
+    /// Rows in this page.
+    pub count: usize,
+    pub limit: u32,
+    pub offset: u32,
+    pub records: Vec<StoredAttendance>,
+}
+
+/// `GET /api/v1/audit-log` response (one page plus total).
+#[derive(Debug, Serialize)]
+pub struct AuditLogResponse {
+    pub total: i64,
+    pub count: usize,
+    pub entries: Vec<AuditEntry>,
 }

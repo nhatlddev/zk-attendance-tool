@@ -1,16 +1,23 @@
 //! Runtime configuration, loaded from environment variables.
 //!
-//! | Variable             | Default          | Meaning                                  |
-//! |----------------------|------------------|------------------------------------------|
-//! | `ZK_API_BIND`        | `127.0.0.1:8787` | Listen address.                          |
-//! | `ZK_API_TOKEN`       | *(unset)*        | Required `X-Api-Key` value, when set.    |
-//! | `ZK_DEVICE_PASSWORD` | `0`              | ZKTeco device communication password.    |
-//! | `ZK_API_DOCS`        | `on`             | Embedded `/docs` page + `/openapi.json`.  |
+//! | Variable              | Default              | Meaning                                       |
+//! |-----------------------|----------------------|-----------------------------------------------|
+//! | `ZK_API_BIND`         | `127.0.0.1:8787`     | Listen address.                               |
+//! | `ZK_API_TOKEN`        | *(unset)*            | Legacy admin API key (`X-Api-Key`), when set. |
+//! | `ZK_DEVICE_PASSWORD`  | `0`                  | ZKTeco device communication password.         |
+//! | `ZK_API_DOCS`         | `on`                 | Embedded `/docs` page + `/openapi.json`.      |
+//! | `ZK_DB_PATH`          | `./zk-attendance.db` | SQLite database file (users, records, audit). |
+//! | `ZK_ADMIN_USERNAME`   | *(unset)*            | First-run admin bootstrap (with password).    |
+//! | `ZK_ADMIN_PASSWORD`   | *(unset)*            | First-run admin bootstrap (with username).    |
 //!
-//! Attendance data is personnel data, so a non-loopback bind without a
-//! token is refused during validation.
+//! Attendance data is personnel data, so a non-loopback bind is refused
+//! unless authentication is actually in force: either `ZK_API_TOKEN`
+//! is set or at least one user account exists in the database (see
+//! [`ApiConfig::validate_bind`]). First-run setup therefore happens on
+//! loopback, or via the `ZK_ADMIN_*` bootstrap variables.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use zk_core::model::Settings;
 
@@ -19,12 +26,19 @@ use crate::error::ApiError;
 /// Default listen address: localhost only.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
 
+/// Default SQLite database path, relative to the working directory.
+pub const DEFAULT_DB_PATH: &str = "./zk-attendance.db";
+
+/// Minimum accepted password length (setup, bootstrap, user creation).
+pub const MIN_PASSWORD_LEN: usize = 8;
+
 /// Validated runtime configuration.
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
     /// Address the HTTP server binds.
     pub bind: SocketAddr,
-    /// When set, every request must carry a matching `X-Api-Key` header.
+    /// Legacy admin API key: when set, requests carrying it in
+    /// `X-Api-Key` (or as a Bearer token) authenticate as admin.
     pub token: Option<String>,
     /// ZKTeco device communication password (0 = none).
     pub device_password: u32,
@@ -33,6 +47,13 @@ pub struct ApiConfig {
     /// Serve the embedded docs page (`/docs`) and OpenAPI spec
     /// (`/openapi.json`). Disable with `ZK_API_DOCS=off`.
     pub docs_enabled: bool,
+    /// SQLite database file (`ZK_DB_PATH`).
+    pub db_path: PathBuf,
+    /// First-run admin bootstrap: when both are set and the users table
+    /// is empty, this admin account is created at startup.
+    pub admin_username: Option<String>,
+    /// See `admin_username`.
+    pub admin_password: Option<String>,
 }
 
 impl ApiConfig {
@@ -53,31 +74,58 @@ impl ApiConfig {
         let token = get("ZK_API_TOKEN").filter(|token| !token.is_empty());
 
         let device_password = match get("ZK_DEVICE_PASSWORD") {
-            Some(raw) => raw
+            Some(raw) if !raw.trim().is_empty() => raw
                 .trim()
                 .parse()
                 .map_err(|_| ApiError::Config("ZK_DEVICE_PASSWORD must be a number".into()))?,
-            None => 0,
+            _ => 0,
         };
 
         let docs_enabled = parse_docs_flag(get("ZK_API_DOCS").as_deref())?;
 
-        let config = Self {
+        let db_path = get("ZK_DB_PATH")
+            .filter(|path| !path.trim().is_empty())
+            .map_or_else(|| PathBuf::from(DEFAULT_DB_PATH), PathBuf::from);
+
+        let admin_username = get("ZK_ADMIN_USERNAME").filter(|name| !name.trim().is_empty());
+        let admin_password = get("ZK_ADMIN_PASSWORD").filter(|pass| !pass.is_empty());
+        if admin_username.is_some() != admin_password.is_some() {
+            return Err(ApiError::Config(
+                "ZK_ADMIN_USERNAME and ZK_ADMIN_PASSWORD must be set together".into(),
+            ));
+        }
+        if let Some(password) = &admin_password {
+            if password.chars().count() < MIN_PASSWORD_LEN {
+                return Err(ApiError::Config(format!(
+                    "ZK_ADMIN_PASSWORD must be at least {MIN_PASSWORD_LEN} characters"
+                )));
+            }
+        }
+
+        Ok(Self {
             bind,
             token,
             device_password,
             default_range: Settings::default().range,
             docs_enabled,
-        };
-        config.validate()?;
-        Ok(config)
+            db_path,
+            admin_username,
+            admin_password,
+        })
     }
 
-    /// Reject unsafe or inconsistent configuration.
-    pub fn validate(&self) -> Result<(), ApiError> {
-        if !self.bind.ip().is_loopback() && self.token.is_none() {
+    /// Reject a non-loopback bind while no authentication is in force.
+    ///
+    /// `has_users` comes from the opened database (after the optional
+    /// `ZK_ADMIN_*` bootstrap), so LAN deployment with login accounts
+    /// works, but an unconfigured server can never be exposed by
+    /// accident: run the first setup on loopback first.
+    pub fn validate_bind(&self, has_users: bool) -> Result<(), ApiError> {
+        if !self.bind.ip().is_loopback() && self.token.is_none() && !has_users {
             return Err(ApiError::Config(format!(
-                "refusing to bind non-loopback address {} without ZK_API_TOKEN set",
+                "refusing to bind non-loopback address {}: set ZK_API_TOKEN, \
+                 or create the first admin account first (run on loopback and \
+                 POST /api/v1/auth/setup, or set ZK_ADMIN_USERNAME/ZK_ADMIN_PASSWORD)",
                 self.bind
             )));
         }
@@ -125,6 +173,8 @@ mod tests {
         assert_eq!(config.device_password, 0);
         assert_eq!(config.default_range, "172.16.1.0/24");
         assert!(config.docs_enabled);
+        assert_eq!(config.db_path, PathBuf::from("./zk-attendance.db"));
+        assert!(config.admin_username.is_none());
     }
 
     #[test]
@@ -141,16 +191,42 @@ mod tests {
     }
 
     #[test]
-    fn non_loopback_bind_requires_token() {
-        let err = ApiConfig::from_lookup(lookup(&[("ZK_API_BIND", "0.0.0.0:8787")])).unwrap_err();
+    fn non_loopback_bind_requires_token_or_users() {
+        let config = ApiConfig::from_lookup(lookup(&[("ZK_API_BIND", "0.0.0.0:8787")])).unwrap();
+        let err = config.validate_bind(false).unwrap_err();
         assert!(err.to_string().contains("refusing to bind non-loopback"));
+        // Existing user accounts make a LAN bind acceptable...
+        assert!(config.validate_bind(true).is_ok());
 
+        // ...and so does the legacy token.
         let config = ApiConfig::from_lookup(lookup(&[
             ("ZK_API_BIND", "0.0.0.0:8787"),
-            ("ZK_API_TOKEN", "s3cret"),
+            ("ZK_API_TOKEN", "s3cret-token"),
         ]))
         .unwrap();
-        assert_eq!(config.token.as_deref(), Some("s3cret"));
+        assert!(config.validate_bind(false).is_ok());
+
+        // Loopback is always fine (first-run setup happens there).
+        let config = ApiConfig::from_lookup(lookup(&[])).unwrap();
+        assert!(config.validate_bind(false).is_ok());
+    }
+
+    #[test]
+    fn admin_bootstrap_needs_both_variables_and_a_real_password() {
+        assert!(ApiConfig::from_lookup(lookup(&[("ZK_ADMIN_USERNAME", "admin")])).is_err());
+        assert!(ApiConfig::from_lookup(lookup(&[
+            ("ZK_ADMIN_USERNAME", "admin"),
+            ("ZK_ADMIN_PASSWORD", "short"),
+        ]))
+        .is_err());
+        let config = ApiConfig::from_lookup(lookup(&[
+            ("ZK_ADMIN_USERNAME", "admin"),
+            ("ZK_ADMIN_PASSWORD", "long-enough"),
+            ("ZK_DB_PATH", "/tmp/zk.db"),
+        ]))
+        .unwrap();
+        assert_eq!(config.admin_username.as_deref(), Some("admin"));
+        assert_eq!(config.db_path, PathBuf::from("/tmp/zk.db"));
     }
 
     #[test]

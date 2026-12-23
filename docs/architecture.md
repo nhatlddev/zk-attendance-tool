@@ -1,34 +1,39 @@
 # Architecture
 
-`zk-attendance-tool` is a Cargo workspace of three crates with a strict
-dependency direction: interface crates depend on the domain crate, never
-the other way around.
+`zk-attendance-tool` is a Cargo workspace with a strict dependency
+direction: interface crates depend on the domain crate, never the
+other way around. The product direction (self-hosted open-source
+attendance platform) and phased plan live in
+[roadmap.md](roadmap.md); this document describes the code as it is.
 
 ## Workspace crate map
 
 | Crate      | Role | Depends on |
 |------------|------|------------|
-| `zk-core`  | Domain + device infrastructure: model types, network-range parsing, scanning, device sessions, persistence. No GUI, no HTTP. | `zkteco`, `serde`, `chrono`, … |
+| `zk-core`  | Domain + device infrastructure: model types, network-range parsing, scanning, device sessions, live capture. No GUI, no HTTP, no SQL. | `zkteco`, `serde`, `chrono`, … |
+| `zk-store` | Persistence adapter: SQLite schema, migrations, repository API for users/sessions/API keys/devices/employees/attendance/audit. No HTTP, no device access. | `rusqlite` (bundled), `serde`, `chrono` |
+| `zk-api`   | Interface: axum HTTP/JSON API server with auth/RBAC, embedded docs. Library (`zk_api`) + thin binary (`zk-api`). | `zk-core`, `zk-store`, `axum`, `tokio`, `argon2`, `sha2`, `getrandom`, `serde`, `chrono` |
 | `zk-app`   | Presentation: egui/eframe desktop GUI, i18n. Consumes `zk-core` `WorkerEvent`s over `mpsc` channels. | `zk-core`, `eframe`/`egui` |
-| `zk-api`   | Interface: localhost HTTP/JSON API for HR/payroll integration. Library (`zk_api`) + thin binary (`zk-api`). | `zk-core`, `serde`, `chrono` |
 
-`zk-core` must stay free of GUI and HTTP concerns so both interfaces can
-share it. `zk-app` and `zk-api` must not depend on each other.
+`zk-core` must stay free of GUI, HTTP and SQL concerns so every
+frontend can share it. `zk-app` and `zk-api` must not depend on each
+other. A future `zk-cli` reuses the same application services.
 
 ## zk-api layering
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
-│ http/            request · response · query · auth           │
-│                  router · handlers · server (TcpListener)    │
+│ http/            axum router · handlers · credential         │
+│                  extraction · docs assets · server bootstrap │
 ├──────────────────────────────────────────────────────────────┤
-│ application/     dto (wire contract) · service (use-cases,   │
-│                  validation, scan cap, date filtering)       │
+│ application/     dto (wire contract) · service (device       │
+│                  use-cases) · auth (login, RBAC, accounts)   │
 ├──────────────────────────────────────────────────────────────┤
-│ ports/           DeviceGateway trait + outcome/error types  │
+│ ports/           DeviceGateway trait + outcome/error types   │
 ├──────────────────────────────────────────────────────────────┤
 │ infrastructure/  ZkCoreGateway adapter ──▶ zk-core sessions  │
 └──────────────────────────────────────────────────────────────┘
+   application ──▶ zk-store repository API (no SQL above zk-store)
    config.rs / error.rs — cross-cutting leaves, no layer deps
    lib.rs — composition root (run)   main.rs — env + exit code
 ```
@@ -41,55 +46,131 @@ Dependency rules:
   sessions. (`zk_core::model` / `zk_core::net` types may appear in DTOs
   and validation because they define the existing JSON contract.)
 - `ports` knows nothing about HTTP or about how sessions work.
+- SQL exists only inside `zk-store`; handlers and services call its
+  repository methods. Secrets never cross the store boundary in
+  plaintext (Argon2 PHC strings, SHA-256 hashes).
 - `config` and `error` depend on nothing else in the crate.
-- No new external dependencies without a reason recorded here; the HTTP
-  server is `std::net::TcpListener`, thread-per-connection.
+- External dependencies need a reason recorded here (see below).
+
+### Why these dependencies (Phase 1)
+
+The pre-Phase-1 API was dependency-free (`std::net::TcpListener`)
+because it was a localhost helper. Phase 1 turns it into a real
+server — accounts, persistence, LAN deployment, realtime next — so
+the standard Rust stack is now justified, pinned to versions whose
+MSRV is ≤ the workspace `rust-version` (1.85):
+
+| Crate | Purpose |
+|-------|---------|
+| `axum` 0.8 + `tokio` 1 | HTTP routing/server; async runtime for Phase 2 SSE. Blocking device/Argon2/SQLite work runs via `spawn_blocking`. |
+| `rusqlite` 0.37 (`bundled`) | SQLite without a system library — single-binary deployment holds. WAL mode, `user_version` migrations. |
+| `argon2` 0.5 | Argon2id password hashing (PHC strings). |
+| `sha2` 0.10 | SHA-256 hashes of session tokens / API keys at rest. |
+| `getrandom` 0.3 | OS randomness for tokens, keys and password salts. |
+| `tower` 0.5 (dev) | Drive the axum router in-process in integration tests. |
 
 ## Request flow
 
 ```text
-TcpListener (http/server)
-  → parse Request (head/body caps, 100-continue)
-  → router::route ── auth::authorize (X-Api-Key, constant-time)
-                  └─ dispatch method/path (404 unknown, 405 wrong method)
-  → handlers::*   parse DTO / query params
-  → DeviceService use-case (validate, business rules)
-  → DeviceGateway port
-  → ZkCoreGateway: spawn_probe / scan::spawn / spawn_history,
-    collect WorkerEvents with recv_timeout deadline
-  → DTO → Response (JSON) → wire
+tokio TcpListener (http/server) → axum router (http/router)
+  → handler: extract credentials (http/auth)
+           → AuthService::authenticate → Principal { actor, role }
+           → role check (admin-only groups)
+           → method check (405 + Allow; auth runs first, so 401 beats 405)
+  → application use-case (validate, business rules)
+      ├─ DeviceService → DeviceGateway port → ZkCoreGateway
+      │    (spawn_probe / scan::spawn / spawn_history, deadlines)
+      │    → persist via zk-store, audit-log the operation
+      └─ AuthService → zk-store (users, sessions, keys, audit)
+  → DTO → Response (JSON) — errors rendered once as {"error": "..."}
 ```
 
-Errors travel back as one typed `ApiError` and are rendered once, in
-`http/response`, as `{"error": "..."}`.
+Unknown paths authenticate first, then return the uniform 404 body,
+preserving the pre-axum contract.
+
+## Authentication and roles
+
+Credential kinds, tried in order: **session token** (login; Bearer or
+`zk_session` HttpOnly cookie; 7-day expiry; SHA-256 at rest), **API
+key** (`zk_…`; Bearer or `X-Api-Key`; SHA-256 at rest; revocable),
+**legacy `ZK_API_TOKEN`** (admin, backward compatibility).
+
+First run: `POST /api/v1/auth/setup` creates the first admin exactly
+once (then 409), or `ZK_ADMIN_USERNAME`/`ZK_ADMIN_PASSWORD` bootstrap
+it at startup. Before setup completes — and only while no legacy
+token is set — the API is open on loopback (the pre-Phase-1 behavior);
+`ApiConfig::validate_bind` refuses a non-loopback bind until a token
+is set or at least one user exists, so that window cannot be exposed
+to the LAN. Passwords need ≥ 8 characters; 5 consecutive failed
+logins lock the username for 60 seconds (in-memory).
+
+Role matrix (enforced in `http/handlers`, rules in
+`application::auth`):
+
+| Endpoint group | Viewer | Admin |
+|----------------|--------|-------|
+| `GET /health`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout` | ✓ | ✓ |
+| `GET /api/v1/stored/devices`, `GET /api/v1/stored/attendance` | ✓ | ✓ |
+| `POST /api/v1/devices/probe`, `GET /api/v1/devices`, `GET /api/v1/attendance` | ✗ 403 | ✓ |
+| `GET`/`POST`/`DELETE /api/v1/users`, `/api/v1/api-keys`, `GET /api/v1/audit-log` | ✗ 403 | ✓ |
+
+Audit log entries (actor, action, detail — never secrets): setup,
+bootstrap, login success/failure, logout, user create/delete, API-key
+create/revoke, probe, scan, attendance download (with stored counts).
+
+## Persistence (zk-store)
+
+Schema v1 (migrations in `crates/zk-store/src/migrations.rs`, tracked
+by `PRAGMA user_version`, applied idempotently on open):
+
+- `users(id, username UNIQUE, password_hash, role, created_at, disabled)`
+- `sessions(token_hash PK, user_id FK CASCADE, expires_at, created_at)`
+- `api_keys(id, name, key_hash UNIQUE, role, created_at, last_used_at, revoked)`
+- `devices(ip, port, serial, name, model, firmware, users_count, records_count, first_seen, last_seen, PK(ip,port))`
+- `employees(device_ip, device_port, user_id_on_device, name, privilege, updated_at, PK composite)`
+- `attendance_records(..., UNIQUE(device_ip, device_port, user_id_on_device, timestamp, status, punch))`
+  — re-downloading a history is idempotent; `source` is `history`/`live`.
+- `audit_log(id, ts, actor, action, detail)`
+
+Probe upserts the device + its employees; scan upserts found devices;
+attendance download persists the full history (then returns the
+date-filtered view, response shape unchanged). Unknown device fields
+never overwrite stored values; `first_seen` is preserved.
 
 ## Adding an endpoint
 
 1. Add request/response DTOs in `application/dto.rs` (field names are
    the wire contract).
-2. Add a use-case method on `DeviceService` in
-   `application/service.rs`; put validation and rules there. If it
-   needs new device access, extend the `DeviceGateway` port first,
-   then implement it in `infrastructure/zk_core_gateway.rs`.
-3. Add a thin handler in `http/handlers.rs` (parse → service → respond)
-   and one dispatch arm in `http/router.rs`.
-4. Cover it in `tests/http_api.rs` with the stub gateway; add unit
-   tests next to any new pure logic.
-5. Document it in the README endpoint table.
+2. Add a use-case method in `application/service.rs` or
+   `application/auth.rs`; put validation and rules there. New device
+   access extends the `DeviceGateway` port first, then the
+   infrastructure adapter. New persistence goes in `zk-store` as a
+   repository method (plus a migration if the schema changes).
+3. Add a thin handler in `http/handlers.rs` (authenticate → role →
+   method → service → respond) and one route in `http/router.rs`.
+4. Cover it in `crates/zk-api/tests/http_api.rs` (stub gateway +
+   in-memory store) and, for store behavior, in
+   `crates/zk-store/tests/store.rs`.
+5. Document it in the README endpoint table, the OpenAPI spec and the
+   docs page (all four languages).
 
 ## Configuration
 
 Environment variables only; no config file, no secrets in the repo.
 
-| Variable             | Default          | Meaning |
-|----------------------|------------------|---------|
-| `ZK_API_BIND`        | `127.0.0.1:8787` | Listen address. Non-loopback is refused unless `ZK_API_TOKEN` is set (attendance data is personnel data). |
-| `ZK_API_TOKEN`       | *(unset)*        | When set, every API request (incl. `/health`) must carry it in `X-Api-Key`. `/docs` and `/openapi.json` are exempt (see below). |
-| `ZK_DEVICE_PASSWORD` | `0`              | ZKTeco device communication password. |
-| `ZK_API_DOCS`        | `on`             | Embedded docs/test page + OpenAPI spec. `off`/`false`/`0` disables both routes (404). |
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. Non-loopback refused until auth is in force (token set or ≥1 user). |
+| `ZK_API_TOKEN` | *(unset)* | Legacy admin API key (`X-Api-Key`). |
+| `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
+| `ZK_API_DOCS` | `on` | Embedded docs/test page + OpenAPI spec. `off`/`false`/`0` disables both routes (404). |
+| `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file. |
+| `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run admin bootstrap (both together; password ≥ 8 chars). |
 
-Parsing and validation live in `config.rs` (`ApiConfig::from_env`,
-pure `from_lookup` for tests).
+Parsing lives in `config.rs` (`ApiConfig::from_env`, pure
+`from_lookup` for tests); the bind rule is checked in `run()` after
+opening the store and bootstrapping, since it depends on whether
+accounts exist.
 
 ## Embedded docs page and OpenAPI spec
 
@@ -97,21 +178,20 @@ pure `from_lookup` for tests).
 (vi/en/zh-CN/zh-TW, matching `zk-app`'s i18n set; language switcher
 persisted in `localStorage`, auto-detected from `navigator.language`)
 with a live try-it panel inside each endpoint section, and
-`GET /openapi.json` a hand-written OpenAPI 3.0 spec; both
-assets live in `crates/zk-api/assets/` and are compiled into the
-binary with `include_str!` — no CDN, no extra files, works offline.
-`GET /` redirects to `/docs`.
+`GET /openapi.json` a hand-written OpenAPI 3.0 spec; both assets live
+in `crates/zk-api/assets/` and are compiled into the binary with
+`include_str!` — no CDN, no extra files, works offline. `GET /`
+redirects to `/docs`. The layout is full-width.
 
 Auth exemption: the page and spec contain no data, and the page must
-load before the user can type the API key, so these three routes skip
-`X-Api-Key` even when `ZK_API_TOKEN` is set. The endpoints the page
-calls enforce auth as usual; the key is kept only in the tab's
-`sessionStorage` and sent as a header, never in a URL. Deployments
-that do not want the page at all set `ZK_API_DOCS=off`, which turns
-all three routes into 404s. The page is served with
-`Content-Security-Policy: default-src 'none'` (inline script/style and
-same-origin fetch only), `X-Frame-Options: DENY`, `nosniff`, and
-`Referrer-Policy: no-referrer`.
+load before the user can enter credentials, so these routes (plus
+login and the one-time setup) skip authentication. The endpoints the
+page calls enforce auth as usual; an API key entered in the sidebar
+is kept only in the tab's `sessionStorage` and sent as a header,
+never in a URL. `ZK_API_DOCS=off` turns the docs routes into 404s.
+The page is served with `Content-Security-Policy: default-src 'none'`
+(inline script/style and same-origin fetch only),
+`X-Frame-Options: DENY`, `nosniff`, and `Referrer-Policy: no-referrer`.
 
 The OpenAPI spec is maintained by hand next to the DTOs; the
 integration tests pin that it parses and lists every v1 path. Update
@@ -123,49 +203,49 @@ One enum, `error::ApiError`, for the whole crate:
 
 | Variant | HTTP | Meaning |
 |---------|------|---------|
-| `BadRequest` | 400 | Invalid IP/port/JSON/query/date/range |
-| `Unauthorized` | 401 | Missing/invalid `X-Api-Key` |
-| `NotFound` | 404 | Unknown path |
+| `BadRequest` | 400 | Invalid IP/port/JSON/query/date/range/username/password |
+| `Unauthorized` | 401 | Missing/invalid/expired credentials |
+| `Forbidden` | 403 | Authenticated, role too low (viewer) |
+| `NotFound` | 404 | Unknown path or missing user/API key |
 | `MethodNotAllowed` | 405 | Known path, wrong method (`Allow` header set) |
+| `Conflict` | 409 | Setup already done, duplicate username, last admin |
+| `TooManyRequests` | 429 | Login lockout |
+| `Internal` | 500 | Database/background-task failure |
 | `BadGateway` | 502 | Device/worker failure (`GatewayError::Device`) |
 | `GatewayTimeout` | 504 | Deadline exceeded (`GatewayError::Timeout`) |
 | `Config`, `Bind` | — | Startup failures, reported on stderr, exit 1 |
 
 Gateway failures are a separate `ports::GatewayError` so the port does
-not depend on HTTP semantics; `From<GatewayError> for ApiError` maps
-them at the application boundary.
+not depend on HTTP semantics; store failures are `zk_store::StoreError`
+(conflicts map to 409, the rest to 500). Both convert at the
+application boundary.
 
 ## Testing strategy
 
-- **Unit tests** next to pure logic: `config` (defaults, non-loopback
-  rule), `error` (status mapping), `http::query`, `http::auth`,
-  `http::response`, `application::service` (date bounds, IP/port).
+- **Unit tests** next to pure logic: `config` (defaults, bind rule,
+  bootstrap validation), `error` (status mapping), `http::query`,
+  `http::auth` (credential extraction, cookie), `http::response`,
+  `application::service` (date bounds, IP/port), `application::auth`
+  (hashing, validation, setup/login/lockout, API keys, legacy token).
 - **Integration tests** (`crates/zk-api/tests/http_api.rs`) drive the
-  public library API (`router::route` + stub `DeviceGateway`) and pin
-  the HTTP contract: status codes, JSON shapes, auth, scan cap,
-  attendance filtering, 502/504 mapping. No sockets, no real device.
-- **CI** (`.github/workflows/ci.yml`): `cargo fmt -p zk-api -- --check`,
-  clippy for `zk-api` (deny via workspace lints), clippy for `zk-core`
-  (pre-existing warnings tolerated), `cargo test -p zk-api -p zk-core`.
-  `zk-app` is excluded from CI (GUI system dependencies) and from the
-  fmt gate until the whole workspace is rustfmt-clean.
+  real axum router in-process (`tower::ServiceExt::oneshot`) with a
+  stub `DeviceGateway` and in-memory store, pinning the HTTP contract:
+  status codes, JSON shapes, auth/RBAC, persistence + dedup, audit
+  log, docs/OpenAPI. No sockets, no real device.
+- **Store tests** (`crates/zk-store/tests/store.rs`): CRUD,
+  uniqueness conflicts, session cascade, device upsert semantics,
+  attendance dedup/filter/paging, migration idempotence on a file DB.
+- **CI** (`.github/workflows/ci.yml`): fmt/clippy/test for the API
+  crates; `zk-app` is excluded (GUI system dependencies) until the
+  whole workspace is rustfmt/clippy-clean.
 - Workspace lints (`[workspace.lints]`): `unsafe_code = "forbid"` and
-  `clippy::all = "deny"`, opted into by `zk-api` only — so clippy is
-  strict for the API crate while `zk-core`'s pre-existing warning stays
-  a warning. `zk-core` already forbids unsafe in `lib.rs`. `zk-core`
-  and `zk-app` carry an intentionally empty `[lints]` section (with a
-  comment) so cargo does not warn about missing lint inheritance;
-  they opt in once clippy-clean.
+  `clippy::all = "deny"`, opted into by `zk-api` and `zk-store`.
+  `zk-core`/`zk-app` carry an intentionally empty `[lints]` section
+  (with a comment) until they are clippy-clean.
 
-## Future migration path (not now)
+## Future path
 
-Deliberately deferred until a concrete need appears:
-
-- **axum/tokio** if streaming (live-trace SSE), TLS, or many concurrent
-  clients become requirements; the layering above keeps that swap
-  inside `http/` + `infrastructure/`.
-- **Generated OpenAPI** (from the DTOs) if the hand-written spec in
-  `assets/openapi.json` starts drifting from the contract.
-- **tracing** structured logs once the API runs as a service rather
-  than a local helper.
-- Async gateway port if device sessions move to an async runtime.
+Per [roadmap.md](roadmap.md): Phase 2 realtime SSE trace + scheduled
+sync, Phase 3 embedded web dashboard, Phase 4 packaging. The layering
+above keeps each of those inside `http/` + `application/` (plus new
+`zk-store` migrations), without touching the domain crate.
