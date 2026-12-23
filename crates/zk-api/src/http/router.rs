@@ -6,7 +6,7 @@
 //! 405), wrong methods return `405 {"error": …}` with an `Allow`
 //! header, and unknown paths return `404 {"error": "unknown path: …"}`.
 //!
-//! `/docs`, `/openapi.json` and the `/` redirect are public: they
+//! `/` (dashboard), `/docs` and `/openapi.json` are public: they
 //! contain no data, and the docs page must load before the user can
 //! enter credentials. `POST /api/v1/auth/login` and
 //! `POST /api/v1/auth/setup` are public by necessity (setup only works
@@ -29,7 +29,8 @@ use crate::application::{AuthService, DeviceService};
 pub struct AppState {
     pub devices: Arc<DeviceService>,
     pub auth: Arc<AuthService>,
-    /// Serve `/docs` + `/openapi.json` (and redirect `/` to `/docs`).
+    /// Serve `/docs` + `/openapi.json`. The dashboard at `/` is
+    /// always served regardless of this flag.
     pub docs_enabled: bool,
 }
 
@@ -70,6 +71,17 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/stored/devices/{ip}/status-history",
             any(handlers::status_history),
+        )
+        .route("/api/v1/stats/overview", any(handlers::stats_overview))
+        .route("/api/v1/stored/employees", any(handlers::stored_employees))
+        .route("/api/v1/reports/monthly", any(handlers::monthly_report))
+        .route(
+            "/api/v1/export/attendance.csv",
+            any(handlers::export_attendance),
+        )
+        .route(
+            "/api/v1/export/attendance.xlsx",
+            any(handlers::export_attendance),
         )
         .fallback(handlers::unknown_path)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))

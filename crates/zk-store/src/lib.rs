@@ -24,7 +24,8 @@ mod store;
 pub use error::{StoreError, StoreResult};
 pub use model::{
     ApiKeyRecord, AttendanceFilter, AttendanceInsert, AuditEntry, DeviceStatus, DeviceStatusEvent,
-    DeviceUpsert, Employee, Role, Session, StoredAttendance, StoredDevice, User,
+    DeviceUpsert, Employee, MonthlySummaryRow, OverviewStats, Role, Session, StoredAttendance,
+    StoredDevice, User,
 };
 pub use store::Store;
 

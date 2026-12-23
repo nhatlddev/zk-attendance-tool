@@ -5,6 +5,7 @@
 //! - [`devices`] — devices and their employees
 //! - [`attendance`] — attendance records
 //! - [`audit`] — audit log
+//! - [`reports`] — overview stats, employee search, monthly summary
 //!
 //! All methods take `&self`; a `Mutex` serializes access to the single
 //! SQLite connection, which is plenty for a LAN attendance server and
@@ -13,6 +14,7 @@
 mod attendance;
 mod audit;
 mod devices;
+mod reports;
 mod users;
 
 use std::path::Path;

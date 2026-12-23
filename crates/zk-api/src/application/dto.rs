@@ -8,7 +8,8 @@
 use serde::{Deserialize, Serialize};
 use zk_core::model::{AttendanceRecord, DeviceInfo};
 use zk_store::{
-    ApiKeyRecord, AuditEntry, DeviceStatusEvent, Role, StoredAttendance, StoredDevice, User,
+    ApiKeyRecord, AuditEntry, DeviceStatusEvent, Employee, MonthlySummaryRow, OverviewStats, Role,
+    StoredAttendance, StoredDevice, User,
 };
 
 /// `GET /health` response.
@@ -223,4 +224,34 @@ pub struct StatusHistoryResponse {
     pub limit: u32,
     pub offset: u32,
     pub events: Vec<DeviceStatusEvent>,
+}
+
+// ---- dashboard / reports (Phase 3) ----
+
+/// `GET /api/v1/stats/overview` response: counters plus the most
+/// recent punches and every known device (dashboard home view).
+#[derive(Debug, Serialize)]
+pub struct OverviewResponse {
+    #[serde(flatten)]
+    pub stats: OverviewStats,
+    pub recent_punches: Vec<StoredAttendance>,
+    pub devices: Vec<StoredDevice>,
+}
+
+/// `GET /api/v1/stored/employees` response (one page plus total).
+#[derive(Debug, Serialize)]
+pub struct EmployeesResponse {
+    pub total: i64,
+    pub count: usize,
+    pub limit: u32,
+    pub offset: u32,
+    pub employees: Vec<Employee>,
+}
+
+/// `GET /api/v1/reports/monthly?month=YYYY-MM` response.
+#[derive(Debug, Serialize)]
+pub struct MonthlyReportResponse {
+    pub month: String,
+    pub count: usize,
+    pub rows: Vec<MonthlySummaryRow>,
 }

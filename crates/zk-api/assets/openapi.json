@@ -459,10 +459,9 @@
         "type": "object"
       },
       "DeviceStatusEvent": {
-        "type": "object",
         "properties": {
-          "id": {
-            "type": "integer"
+          "detail": {
+            "type": "string"
           },
           "device_ip": {
             "type": "string"
@@ -470,21 +469,86 @@
           "device_port": {
             "type": "integer"
           },
+          "id": {
+            "type": "integer"
+          },
           "status": {
-            "type": "string",
             "enum": [
               "unknown",
               "online",
               "offline"
-            ]
+            ],
+            "type": "string"
           },
           "ts": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Employee": {
+        "properties": {
+          "device_ip": {
+            "type": "string"
           },
-          "detail": {
+          "device_port": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "privilege": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "user_id_on_device": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "device_ip",
+          "device_port",
+          "user_id_on_device",
+          "name",
+          "privilege",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "EmployeesResponse": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/Employee"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "count",
+          "limit",
+          "offset",
+          "employees"
+        ],
+        "type": "object"
       },
       "Error": {
         "properties": {
@@ -559,6 +623,116 @@
         ],
         "type": "object"
       },
+      "MonthlyReportResponse": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "month": {
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlySummaryRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "month",
+          "count",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "MonthlySummaryRow": {
+        "properties": {
+          "days_present": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "device_ip": {
+            "type": "string"
+          },
+          "device_port": {
+            "type": "integer"
+          },
+          "first_punch": {
+            "type": "string"
+          },
+          "last_punch": {
+            "type": "string"
+          },
+          "punch_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "user_id_on_device": {
+            "type": "string"
+          },
+          "user_name": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_ip",
+          "device_port",
+          "user_id_on_device",
+          "punch_count",
+          "days_present",
+          "first_punch",
+          "last_punch"
+        ],
+        "type": "object"
+      },
+      "OverviewResponse": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/StoredDevice"
+            },
+            "type": "array"
+          },
+          "devices_online": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "devices_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "employees_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "punches_this_month": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "punches_today": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "recent_punches": {
+            "items": {
+              "$ref": "#/components/schemas/StoredAttendanceRecord"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices_total",
+          "devices_online",
+          "employees_total",
+          "punches_today",
+          "punches_this_month",
+          "recent_punches",
+          "devices"
+        ],
+        "type": "object"
+      },
       "ProbeRequest": {
         "properties": {
           "ip": {
@@ -630,19 +804,18 @@
         "type": "object"
       },
       "StatusHistoryResponse": {
-        "type": "object",
         "properties": {
+          "count": {
+            "type": "integer"
+          },
           "device": {
             "type": "string"
           },
-          "port": {
-            "type": "integer"
-          },
-          "total": {
-            "type": "integer"
-          },
-          "count": {
-            "type": "integer"
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceStatusEvent"
+            },
+            "type": "array"
           },
           "limit": {
             "type": "integer"
@@ -650,13 +823,14 @@
           "offset": {
             "type": "integer"
           },
-          "events": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DeviceStatusEvent"
-            }
+          "port": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
           }
-        }
+        },
+        "type": "object"
       },
       "StatusResponse": {
         "properties": {
@@ -762,7 +936,15 @@
           "ip": {
             "type": "string"
           },
+          "last_error": {
+            "nullable": true,
+            "type": "string"
+          },
           "last_seen": {
+            "type": "string"
+          },
+          "last_sync_at": {
+            "nullable": true,
             "type": "string"
           },
           "model": {
@@ -784,25 +966,17 @@
             "nullable": true,
             "type": "string"
           },
-          "users_count": {
-            "nullable": true,
-            "type": "integer"
-          },
           "status": {
-            "type": "string",
             "enum": [
               "unknown",
               "online",
               "offline"
-            ]
+            ],
+            "type": "string"
           },
-          "last_sync_at": {
-            "type": "string",
-            "nullable": true
-          },
-          "last_error": {
-            "type": "string",
-            "nullable": true
+          "users_count": {
+            "nullable": true,
+            "type": "integer"
           }
         },
         "required": [
@@ -833,106 +1007,106 @@
         "type": "object"
       },
       "SyncDeviceResult": {
-        "type": "object",
         "properties": {
-          "ip": {
+          "downloaded": {
+            "type": "integer"
+          },
+          "error": {
+            "nullable": true,
             "type": "string"
           },
-          "port": {
-            "type": "integer"
+          "ip": {
+            "type": "string"
           },
           "ok": {
             "type": "boolean"
           },
-          "downloaded": {
+          "port": {
             "type": "integer"
           },
           "stored": {
             "type": "integer"
-          },
-          "error": {
-            "type": "string",
-            "nullable": true
           }
-        }
+        },
+        "type": "object"
       },
       "SyncDeviceStatus": {
-        "type": "object",
         "properties": {
           "ip": {
             "type": "string"
+          },
+          "last_downloaded": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "last_error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "last_finished_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "last_started_at": {
+            "nullable": true,
+            "type": "string"
+          },
+          "last_stored": {
+            "nullable": true,
+            "type": "integer"
           },
           "port": {
             "type": "integer"
           },
           "running": {
             "type": "boolean"
-          },
-          "last_started_at": {
-            "type": "string",
-            "nullable": true
-          },
-          "last_finished_at": {
-            "type": "string",
-            "nullable": true
-          },
-          "last_downloaded": {
-            "type": "integer",
-            "nullable": true
-          },
-          "last_stored": {
-            "type": "integer",
-            "nullable": true
-          },
-          "last_error": {
-            "type": "string",
-            "nullable": true
           }
-        }
+        },
+        "type": "object"
       },
       "SyncRequest": {
-        "type": "object",
         "properties": {
           "ip": {
             "type": "string"
           },
           "port": {
-            "type": "integer",
+            "maximum": 65535,
             "minimum": 1,
-            "maximum": 65535
+            "type": "integer"
           }
-        }
+        },
+        "type": "object"
       },
       "SyncResponse": {
-        "type": "object",
         "properties": {
           "results": {
-            "type": "array",
             "items": {
               "$ref": "#/components/schemas/SyncDeviceResult"
-            }
+            },
+            "type": "array"
           }
-        }
+        },
+        "type": "object"
       },
       "SyncStatusResponse": {
-        "type": "object",
         "properties": {
           "background_enabled": {
             "type": "boolean"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/SyncDeviceStatus"
+            },
+            "type": "array"
           },
           "interval_secs": {
             "type": "integer"
           },
           "window_days": {
             "type": "integer"
-          },
-          "devices": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SyncDeviceStatus"
-            }
           }
-        }
+        },
+        "type": "object"
       },
       "User": {
         "properties": {
@@ -979,7 +1153,7 @@
     }
   },
   "info": {
-    "description": "HTTP/JSON API server for ZKTeco attendance terminals (axum + SQLite). Binds 127.0.0.1:8787 by default (ZK_API_BIND). Authentication: login session (Authorization: Bearer <token> or zk_session cookie), API key (Bearer or X-Api-Key, zk_ prefix), or the legacy ZK_API_TOKEN as an admin key. Roles: viewer is read-only (health, stored data); admin additionally runs device operations and manages users/API keys/audit log. First run: POST /api/v1/auth/setup once (or ZK_ADMIN_USERNAME/ZK_ADMIN_PASSWORD). /docs and /openapi.json stay public; disable both with ZK_API_DOCS=off.",
+    "description": "HTTP/JSON API server for ZKTeco attendance terminals (axum + SQLite). Binds 127.0.0.1:8787 by default (ZK_API_BIND). Authentication: login session (Authorization: Bearer <token> or zk_session cookie), API key (Bearer or X-Api-Key, zk_ prefix), or the legacy ZK_API_TOKEN as an admin key. Roles: viewer is read-only (health, stored data); admin additionally runs device operations and manages users/API keys/audit log. First run: POST /api/v1/auth/setup once (or ZK_ADMIN_USERNAME/ZK_ADMIN_PASSWORD). The dashboard at / is the product UI and always on; /docs and /openapi.json stay public and can be disabled with ZK_API_DOCS=off.",
     "title": "zk-api",
     "version": "0.2.0"
   },
@@ -1563,147 +1737,403 @@
     },
     "/api/v1/devices/sync": {
       "post": {
-        "summary": "Sync one or all known devices now (admin)",
         "description": "Downloads history and persists the last 7 days, deduplicated. Omit ip (or send an empty body) to sync every known device.",
         "requestBody": {
-          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SyncRequest"
               }
             }
-          }
+          },
+          "required": false
         },
         "responses": {
           "200": {
-            "description": "Per-device sync results",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SyncResponse"
                 }
               }
-            }
+            },
+            "description": "Per-device sync results"
           },
           "400": {
-            "description": "Invalid ip/port",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Invalid ip/port"
           },
           "401": {
-            "description": "Missing or invalid credentials",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Missing or invalid credentials"
           },
           "403": {
-            "description": "Admin role required",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Admin role required"
           }
-        }
+        },
+        "summary": "Sync one or all known devices now (admin)"
       }
     },
     "/api/v1/devices/sync/status": {
       "get": {
-        "summary": "Background sync configuration and per-device sync state",
         "responses": {
           "200": {
-            "description": "Sync status",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SyncStatusResponse"
                 }
               }
-            }
+            },
+            "description": "Sync status"
           },
           "401": {
-            "description": "Missing or invalid credentials",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Missing or invalid credentials"
           }
-        }
+        },
+        "summary": "Background sync configuration and per-device sync state"
       }
     },
-    "/api/v1/live": {
+    "/api/v1/export/attendance.csv": {
       "get": {
-        "summary": "Realtime attendance trace (Server-Sent Events)",
-        "description": "Streams state/punch/error events from the shared per-device live capture; punches are persisted (source=live, deduplicated) and may fire a signed webhook. Viewer role may watch. EventSource cannot set headers: use the session cookie or fetch streaming with Authorization: Bearer.",
         "parameters": [
           {
-            "name": "ip",
+            "description": "Start date YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS",
             "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "IPv4 address of the terminal"
-          },
-          {
-            "name": "port",
-            "in": "query",
+            "name": "from",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535,
-              "default": 4370
+              "type": "string"
+            }
+          },
+          {
+            "description": "End date YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this device IP",
+            "in": "query",
+            "name": "ip",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this on-device user id (PIN)",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Substring match on employee name or on-device user id",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "SSE stream: event: state|punch|error with JSON data, heartbeat comments",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Attendance export file (.csv), audit-logged; max 100000 rows"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Export stored attendance as CSV (viewer and up)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/export/attendance.xlsx": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Start date YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "End date YYYY-MM-DD (whole day) or YYYY-MM-DD HH:MM:SS",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this device IP",
+            "in": "query",
+            "name": "ip",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this on-device user id (PIN)",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Substring match on employee name or on-device user id",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Attendance export file (.xlsx), audit-logged; max 100000 rows"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Export stored attendance as XLSX (viewer and up)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/live": {
+      "get": {
+        "description": "Streams state/punch/error events from the shared per-device live capture; punches are persisted (source=live, deduplicated) and may fire a signed webhook. Viewer role may watch. EventSource cannot set headers: use the session cookie or fetch streaming with Authorization: Bearer.",
+        "parameters": [
+          {
+            "description": "IPv4 address of the terminal",
+            "in": "query",
+            "name": "ip",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "port",
+            "required": false,
+            "schema": {
+              "default": 4370,
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
             "content": {
               "text/event-stream": {
                 "schema": {
                   "type": "string"
                 }
               }
-            }
+            },
+            "description": "SSE stream: event: state|punch|error with JSON data, heartbeat comments"
           },
           "400": {
-            "description": "Invalid ip/port",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Invalid ip/port"
           },
           "401": {
-            "description": "Missing or invalid credentials",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
+            },
+            "description": "Missing or invalid credentials"
+          }
+        },
+        "summary": "Realtime attendance trace (Server-Sent Events)"
+      }
+    },
+    "/api/v1/reports/monthly": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Calendar month YYYY-MM (default: current month)",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
-        }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonthlyReportResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Monthly attendance summary per employee (viewer and up)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/stats/overview": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Dashboard overview counters, recent punches and device states (viewer and up)",
+        "tags": [
+          "dashboard"
+        ]
       }
     },
     "/api/v1/stored/attendance": {
@@ -1740,6 +2170,15 @@
             "description": "Only this on-device user id (PIN)",
             "in": "query",
             "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Substring match on employee name or on-device user id",
+            "in": "query",
+            "name": "search",
             "required": false,
             "schema": {
               "type": "string"
@@ -1835,79 +2274,145 @@
     },
     "/api/v1/stored/devices/{ip}/status-history": {
       "get": {
-        "summary": "Online/offline transition history of one device",
         "parameters": [
           {
-            "name": "ip",
             "in": "path",
+            "name": "ip",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
+            "in": "query",
             "name": "port",
-            "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "default": 4370
+              "default": 4370,
+              "type": "integer"
             }
           },
           {
+            "in": "query",
             "name": "limit",
-            "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
               "default": 200,
+              "maximum": 5000,
               "minimum": 1,
-              "maximum": 5000
+              "type": "integer"
             }
           },
           {
-            "name": "offset",
             "in": "query",
+            "name": "offset",
             "required": false,
             "schema": {
-              "type": "integer",
               "default": 0,
-              "minimum": 0
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Status history page",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StatusHistoryResponse"
                 }
               }
-            }
+            },
+            "description": "Status history page"
           },
           "400": {
-            "description": "Invalid parameters",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
-            }
+            },
+            "description": "Invalid parameters"
           },
           "401": {
-            "description": "Missing or invalid credentials",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
+            },
+            "description": "Missing or invalid credentials"
+          }
+        },
+        "summary": "Online/offline transition history of one device"
+      }
+    },
+    "/api/v1/stored/employees": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Substring match on name, on-device user id or device IP",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size 1-5000 (default 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page offset (default 0)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer"
             }
           }
-        }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Employee directory across devices, searched and paged (viewer and up)",
+        "tags": [
+          "stored"
+        ]
       }
     },
     "/api/v1/users": {

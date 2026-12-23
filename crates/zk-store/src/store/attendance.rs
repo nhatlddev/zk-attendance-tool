@@ -3,6 +3,7 @@
 
 use rusqlite::params;
 
+use super::reports::like_pattern;
 use super::Store;
 use crate::error::StoreResult;
 use crate::model::{AttendanceFilter, AttendanceInsert, StoredAttendance};
@@ -51,14 +52,24 @@ impl Store {
         const WHERE_CLAUSE: &str = "WHERE (?1 IS NULL OR a.timestamp >= ?1) \
              AND (?2 IS NULL OR a.timestamp <= ?2) \
              AND (?3 IS NULL OR a.device_ip = ?3) \
-             AND (?4 IS NULL OR a.user_id_on_device = ?4)";
+             AND (?4 IS NULL OR a.user_id_on_device = ?4) \
+             AND (?5 IS NULL OR a.user_id_on_device LIKE ?5 ESCAPE '\\' \
+                  OR e.name LIKE ?5 ESCAPE '\\')";
+        let pattern = filter.search.as_deref().map(like_pattern);
         let total: i64 = conn.query_row(
-            &format!("SELECT COUNT(*) FROM attendance_records a {WHERE_CLAUSE}"),
+            &format!(
+                "SELECT COUNT(*) FROM attendance_records a \
+                 LEFT JOIN employees e \
+                   ON e.device_ip = a.device_ip AND e.device_port = a.device_port \
+                  AND e.user_id_on_device = a.user_id_on_device \
+                 {WHERE_CLAUSE}"
+            ),
             params![
                 filter.from,
                 filter.to,
                 filter.device_ip,
-                filter.user_id_on_device
+                filter.user_id_on_device,
+                pattern
             ],
             |row| row.get(0),
         )?;
@@ -70,7 +81,7 @@ impl Store {
                ON e.device_ip = a.device_ip AND e.device_port = a.device_port \
               AND e.user_id_on_device = a.user_id_on_device \
              {WHERE_CLAUSE} \
-             ORDER BY a.timestamp DESC, a.id DESC LIMIT ?5 OFFSET ?6"
+             ORDER BY a.timestamp DESC, a.id DESC LIMIT ?6 OFFSET ?7"
         ))?;
         let rows = stmt.query_map(
             params![
@@ -78,6 +89,7 @@ impl Store {
                 filter.to,
                 filter.device_ip,
                 filter.user_id_on_device,
+                pattern,
                 i64::from(filter.limit),
                 i64::from(filter.offset),
             ],

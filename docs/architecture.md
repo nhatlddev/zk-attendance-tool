@@ -197,7 +197,7 @@ Environment variables only; no config file, no secrets in the repo.
 | `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. Non-loopback refused until auth is in force (token set or ≥1 user). |
 | `ZK_API_TOKEN` | *(unset)* | Legacy admin API key (`X-Api-Key`). |
 | `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
-| `ZK_API_DOCS` | `on` | Embedded docs/test page + OpenAPI spec. `off`/`false`/`0` disables both routes (404). |
+| `ZK_API_DOCS` | `on` | Embedded docs/test page + OpenAPI spec. `off`/`false`/`0` disables both routes (404); the dashboard at `/` always stays on. |
 | `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file. |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run admin bootstrap (both together; password ≥ 8 chars). |
 | `ZK_SYNC_INTERVAL_SECS` | `0` (off) | Background sync interval; persists last 7 days per known device. |
@@ -208,7 +208,19 @@ Parsing lives in `config.rs` (`ApiConfig::from_env`, pure
 opening the store and bootstrapping, since it depends on whether
 accounts exist.
 
-## Embedded docs page and OpenAPI spec
+## Embedded dashboard, docs page and OpenAPI spec
+
+`GET /` serves the embedded dashboard SPA (`assets/app.html`, vanilla
+JS, no CDN): login/first-admin setup, overview, devices, live trace,
+attendance explorer + monthly summary, Excel/CSV export, employees
+and admin screens, in the same 4 languages with i18n parity tests.
+It is the product UI, so `ZK_API_DOCS=off` does not disable it.
+Dashboard data comes from viewer-readable endpoints
+(`GET /api/v1/stats/overview`, `/api/v1/stored/employees`,
+`/api/v1/reports/monthly`, `/api/v1/export/attendance.csv|.xlsx`);
+export is audit-logged and capped at 100 000 rows. Reporting queries
+live in `zk-store` (`store/reports.rs`); CSV/XLSX rendering is a pure
+function in `application/export.rs` (`rust_xlsxwriter`, pure Rust).
 
 `GET /docs` serves a self-contained, detailed multilingual guide
 (vi/en/zh-CN/zh-TW, matching `zk-app`'s i18n set; language switcher
@@ -216,12 +228,12 @@ persisted in `localStorage`, auto-detected from `navigator.language`)
 with a live try-it panel inside each endpoint section, and
 `GET /openapi.json` a hand-written OpenAPI 3.0 spec; both assets live
 in `crates/zk-api/assets/` and are compiled into the binary with
-`include_str!` — no CDN, no extra files, works offline. `GET /`
-redirects to `/docs`. The layout is full-width.
+`include_str!` — no CDN, no extra files, works offline. Both layouts
+are full-width.
 
-Auth exemption: the page and spec contain no data, and the page must
-load before the user can enter credentials, so these routes (plus
-login and the one-time setup) skip authentication. The endpoints the
+Auth exemption: the dashboard shell, page and spec contain no data,
+and they must load before the user can enter credentials, so these
+routes (plus login and the one-time setup) skip authentication. The endpoints the
 page calls enforce auth as usual; an API key entered in the sidebar
 is kept only in the tab's `sessionStorage` and sent as a header,
 never in a URL. `ZK_API_DOCS=off` turns the docs routes into 404s.
@@ -282,7 +294,6 @@ application boundary.
 
 ## Future path
 
-Per [roadmap.md](roadmap.md): Phase 3 embedded web dashboard,
-Phase 4 packaging (Phases 0–2 done). The layering
+Per [roadmap.md](roadmap.md): Phase 4 packaging (Phases 0–3 done). The layering
 above keeps each of those inside `http/` + `application/` (plus new
 `zk-store` migrations), without touching the domain crate.
