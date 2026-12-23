@@ -315,3 +315,16 @@ impl Settings {
         self
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_settings_match_documented_values() {
+        // The README documents these defaults; keep code and docs in sync.
+        let settings = Settings::default();
+        assert_eq!(settings.range, "172.16.1.0/24");
+        assert_eq!(settings.port, 4370);
+    }
+}

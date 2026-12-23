@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/zk-core", "crates/zk-app"]
+members = ["crates/zk-core", "crates/zk-app", "crates/zk-api"]
 resolver = "2"
 
 [workspace.package]
