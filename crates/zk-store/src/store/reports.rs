@@ -55,7 +55,8 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         let mut stmt = conn.prepare(&format!(
-            "SELECT device_ip, device_port, user_id_on_device, name, privilege, updated_at \
+            "SELECT device_ip, device_port, user_id_on_device, name, privilege, \
+                    created_at, modified_at, created_by, modified_by \
              FROM employees {WHERE_CLAUSE} \
              ORDER BY name COLLATE NOCASE, device_ip, user_id_on_device \
              LIMIT ?2 OFFSET ?3"
@@ -69,7 +70,10 @@ impl SqliteStore {
                     user_id_on_device: row.get("user_id_on_device")?,
                     name: row.get("name")?,
                     privilege: row.get("privilege")?,
-                    updated_at: row.get("updated_at")?,
+                    created_at: row.get("created_at")?,
+                    modified_at: row.get("modified_at")?,
+                    created_by: row.get("created_by")?,
+                    modified_by: row.get("modified_by")?,
                 })
             },
         )?;

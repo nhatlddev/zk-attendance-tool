@@ -144,7 +144,7 @@ and explicit per-backend SQL is easier to audit than a translation
 layer. Shared pieces are the model types, `like_pattern`, and the
 migration version numbering.
 
-Schema v2 on both backends (SQLite migrations in
+Schema v3 on both backends (SQLite migrations in
 `crates/zk-store/src/migrations.rs` tracked by `PRAGMA user_version`;
 PostgreSQL migrations in `store/postgres/mod.rs` tracked by a
 `zk_schema_migrations` table; both applied idempotently on open,
@@ -155,10 +155,34 @@ timestamps kept as TEXT in identical formats so API JSON matches):
 - `api_keys(id, name, key_hash UNIQUE, role, created_at, last_used_at, revoked)`
 - `devices(ip, port, serial, name, model, firmware, users_count, records_count, first_seen, last_seen, status, last_sync_at, last_error, PK(ip,port))`
 - `device_status_events(id, device_ip, device_port, status, ts, detail)` — transitions only (v2)
-- `employees(device_ip, device_port, user_id_on_device, name, privilege, updated_at, PK composite)`
+- `employees(device_ip, device_port, user_id_on_device, name, privilege, modified_at, PK composite)`
 - `attendance_records(..., UNIQUE(device_ip, device_port, user_id_on_device, timestamp, status, punch))`
   — re-downloading a history is idempotent; `source` is `history`/`live`.
 - `audit_log(id, ts, actor, action, detail)`
+
+### Audit columns and timezones
+
+Every table also carries `created_at`, `modified_at`, `created_by`,
+`modified_by` (schema v3, modeled on a JPA `BaseEntity`). Audit and
+system timestamps are stored as **UTC** RFC 3339 text
+(`2026-12-24T01:30:00Z`) on both backends; migration v3 backfills
+existing rows from their domain timestamp (`first_seen`, `ts`, …)
+with actor `system` (audit-log rows keep their original actor).
+Every store write method takes an explicit `actor` — the
+authenticated username / `api-key:<name>` for user-triggered work,
+`system` for background sync, live capture and startup — and bumps
+`modified_at`/`modified_by` on update.
+
+Clients present local time by sending `X-Timezone: Asia/Bangkok`
+(any IANA name, or a fixed offset like `+07:00`). The HTTP layer
+(`http/timezone.rs`, middleware over an allowlist of timestamp
+field names) converts audit/system instants in JSON responses to
+that zone with an explicit offset; without the header they stay
+UTC, and an invalid value is a `400`. The dashboard sends the
+browser timezone automatically. The attendance punch `timestamp`
+is wall-clock time at the terminal and is **never** converted —
+only its audit `created_at` (when we recorded it) is an instant.
+CSV/XLSX export likewise keeps punch times as recorded.
 
 Probe upserts the device + its employees; scan upserts found devices;
 attendance download persists the full history (then returns the

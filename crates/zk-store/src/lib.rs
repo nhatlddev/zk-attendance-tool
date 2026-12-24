@@ -25,7 +25,7 @@ pub use error::{StoreError, StoreResult};
 pub use model::{
     ApiKeyRecord, AttendanceFilter, AttendanceInsert, AuditEntry, BackendKind, DeviceStatus,
     DeviceStatusEvent, DeviceUpsert, Employee, MonthlySummaryRow, OverviewStats, Role, Session,
-    StoredAttendance, StoredDevice, User,
+    StoredAttendance, StoredDevice, User, SYSTEM_ACTOR,
 };
 pub use store::{parse_postgres_url, test_postgres_connection, RestoreInfo, Store};
 

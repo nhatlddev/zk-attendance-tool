@@ -12,7 +12,11 @@ use crate::now_utc;
 impl SqliteStore {
     /// Insert a batch of records in one transaction, skipping rows that
     /// already exist. Returns how many rows were actually inserted.
-    pub fn insert_attendance(&self, records: &[AttendanceInsert]) -> StoreResult<usize> {
+    pub fn insert_attendance(
+        &self,
+        records: &[AttendanceInsert],
+        actor: &str,
+    ) -> StoreResult<usize> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let now = now_utc();
@@ -20,8 +24,9 @@ impl SqliteStore {
         {
             let mut stmt = tx.prepare(
                 "INSERT OR IGNORE INTO attendance_records \
-                 (device_ip, device_port, user_id_on_device, timestamp, status, punch, source, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (device_ip, device_port, user_id_on_device, timestamp, status, punch, source, \
+                  created_at, modified_at, created_by, modified_by) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?9)",
             )?;
             for record in records {
                 inserted += stmt.execute(params![
@@ -33,6 +38,7 @@ impl SqliteStore {
                     i64::from(record.punch),
                     record.source,
                     now,
+                    actor,
                 ])?;
             }
         }
@@ -75,7 +81,8 @@ impl SqliteStore {
         )?;
         let mut stmt = conn.prepare(&format!(
             "SELECT a.device_ip, a.device_port, a.user_id_on_device, e.name AS user_name, \
-                    a.timestamp, a.status, a.punch, a.source, a.created_at \
+                    a.timestamp, a.status, a.punch, a.source, a.created_at, a.modified_at, \
+                    a.created_by, a.modified_by \
              FROM attendance_records a \
              LEFT JOIN employees e \
                ON e.device_ip = a.device_ip AND e.device_port = a.device_port \
@@ -104,6 +111,9 @@ impl SqliteStore {
                     punch: row.get::<_, i64>("punch")? as u8,
                     source: row.get("source")?,
                     created_at: row.get("created_at")?,
+                    modified_at: row.get("modified_at")?,
+                    created_by: row.get("created_by")?,
+                    modified_by: row.get("modified_by")?,
                 })
             },
         )?;

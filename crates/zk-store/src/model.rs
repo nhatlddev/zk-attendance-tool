@@ -5,6 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Actor recorded in audit columns for writes with no human behind
+/// them (background sync, live capture, startup, migrations).
+pub const SYSTEM_ACTOR: &str = "system";
+
 /// Authorization role of a user or API key.
 ///
 /// `Viewer` is read-only (stored data, health); `Admin` additionally
@@ -51,6 +55,9 @@ pub struct User {
     pub password_hash: String,
     pub role: Role,
     pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
     pub disabled: bool,
 }
 
@@ -61,6 +68,9 @@ pub struct Session {
     pub user_id: i64,
     pub expires_at: String,
     pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
 }
 
 /// An API key for integrations. Only the SHA-256 hash of the key is
@@ -74,6 +84,9 @@ pub struct ApiKeyRecord {
     pub key_hash: String,
     pub role: Role,
     pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
     pub last_used_at: Option<String>,
     pub revoked: bool,
 }
@@ -113,6 +126,10 @@ pub struct DeviceStatusEvent {
     pub status: DeviceStatus,
     pub ts: String,
     pub detail: String,
+    pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
 }
 
 /// A device that has answered a probe or scan at least once.
@@ -134,6 +151,10 @@ pub struct StoredDevice {
     pub last_sync_at: Option<String>,
     /// Last device-operation error, cleared on success.
     pub last_error: Option<String>,
+    pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
 }
 
 /// Input for [`crate::Store::upsert_device`]: what a probe/scan learned
@@ -162,7 +183,10 @@ pub struct Employee {
     pub name: String,
     /// Raw firmware privilege code (0 = normal user).
     pub privilege: i64,
-    pub updated_at: String,
+    pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
 }
 
 /// One persisted attendance punch.
@@ -182,6 +206,9 @@ pub struct StoredAttendance {
     /// `"history"` (downloaded) or `"live"` (realtime capture).
     pub source: String,
     pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
 }
 
 /// Input row for [`crate::Store::insert_attendance`].
@@ -221,6 +248,10 @@ pub struct AuditEntry {
     pub actor: String,
     pub action: String,
     pub detail: String,
+    pub created_at: String,
+    pub modified_at: String,
+    pub created_by: String,
+    pub modified_by: String,
 }
 
 /// Aggregate counters for the dashboard overview. `today`/`month`

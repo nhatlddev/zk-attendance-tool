@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use sha2::{Digest, Sha256};
-use zk_store::{Role, Store, User};
+use zk_store::{Role, Store, User, SYSTEM_ACTOR};
 
 use super::dto::{
     AccountDto, ApiKeyDto, ApiKeysResponse, AuditLogResponse, CreateApiKeyResponse, LoginResponse,
@@ -169,7 +169,8 @@ impl AuthService {
         let username = validate_username(username)?;
         validate_password(password)?;
         let hash = hash_password(password)?;
-        self.store.create_user(&username, &hash, Role::Admin)?;
+        self.store
+            .create_user(&username, &hash, Role::Admin, SYSTEM_ACTOR)?;
         self.audit("system", "bootstrap_admin", &username);
         Ok(true)
     }
@@ -244,7 +245,9 @@ impl AuthService {
         let Some(key) = self.store.api_key_by_hash(&sha256_hex(candidate))? else {
             return Ok(None);
         };
-        let _ = self.store.touch_api_key(key.id);
+        let _ = self
+            .store
+            .touch_api_key(key.id, &format!("api-key:{}", key.name));
         Ok(Some(Principal {
             actor: format!("api-key:{}", key.name),
             role: key.role,
@@ -264,7 +267,9 @@ impl AuthService {
         let username = validate_username(username)?;
         validate_password(password)?;
         let hash = hash_password(password)?;
-        let user = self.store.create_user(&username, &hash, Role::Admin)?;
+        let user = self
+            .store
+            .create_user(&username, &hash, Role::Admin, &username)?;
         self.audit(&username, "setup", "first admin account created");
         self.issue_session(user)
     }
@@ -343,7 +348,7 @@ impl AuthService {
         validate_password(password)?;
         let role = parse_role(role)?;
         let hash = hash_password(password)?;
-        let user = self.store.create_user(&username, &hash, role)?;
+        let user = self.store.create_user(&username, &hash, role, actor)?;
         self.audit(
             actor,
             "user_created",
@@ -409,7 +414,7 @@ impl AuthService {
         let plaintext = format!("zk_{}", random_hex(32)?);
         let record = self
             .store
-            .create_api_key(name, &sha256_hex(&plaintext), role)?;
+            .create_api_key(name, &sha256_hex(&plaintext), role, actor)?;
         self.audit(
             actor,
             "api_key_created",
@@ -426,7 +431,7 @@ impl AuthService {
             .store
             .api_key_by_id(id)?
             .ok_or_else(|| ApiError::NotFound(format!("api key {id}")))?;
-        self.store.revoke_api_key(id)?;
+        self.store.revoke_api_key(id, actor)?;
         self.audit(actor, "api_key_revoked", &record.name);
         Ok(())
     }
@@ -457,7 +462,7 @@ impl AuthService {
         .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string();
         self.store
-            .create_session(&sha256_hex(&token), user.id, &expires_at)?;
+            .create_session(&sha256_hex(&token), user.id, &expires_at, &user.username)?;
         Ok(LoginOutcome { token, user })
     }
 

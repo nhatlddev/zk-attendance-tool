@@ -15,6 +15,9 @@ fn user_from_row(row: &Row) -> User {
         password_hash: row.get("password_hash"),
         role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
         created_at: row.get("created_at"),
+        modified_at: row.get("modified_at"),
+        created_by: row.get("created_by"),
+        modified_by: row.get("modified_by"),
         disabled: row.get("disabled"),
     }
 }
@@ -27,13 +30,18 @@ fn api_key_from_row(row: &Row) -> ApiKeyRecord {
         key_hash: row.get("key_hash"),
         role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
         created_at: row.get("created_at"),
+        modified_at: row.get("modified_at"),
+        created_by: row.get("created_by"),
+        modified_by: row.get("modified_by"),
         last_used_at: row.get("last_used_at"),
         revoked: row.get("revoked"),
     }
 }
 
-const USER_COLUMNS: &str = "id, username, password_hash, role, created_at, disabled";
-const API_KEY_COLUMNS: &str = "id, name, key_hash, role, created_at, last_used_at, revoked";
+const USER_COLUMNS: &str =
+    "id, username, password_hash, role, created_at, modified_at, created_by, modified_by, disabled";
+const API_KEY_COLUMNS: &str = "id, name, key_hash, role, created_at, modified_at, created_by, \
+    modified_by, last_used_at, revoked";
 
 impl PgStore {
     pub fn user_count(&self) -> StoreResult<i64> {
@@ -48,15 +56,18 @@ impl PgStore {
         username: &str,
         password_hash: &str,
         role: Role,
+        actor: &str,
     ) -> StoreResult<User> {
         let mut client = self.client()?;
+        let now = now_utc();
         let row = client
             .query_one(
                 &format!(
-                    "INSERT INTO users (username, password_hash, role, created_at) \
-                     VALUES ($1, $2, $3, $4) RETURNING {USER_COLUMNS}"
+                    "INSERT INTO users (username, password_hash, role, created_at, modified_at, \
+                                        created_by, modified_by) \
+                     VALUES ($1, $2, $3, $4, $4, $5, $5) RETURNING {USER_COLUMNS}"
                 ),
-                &[&username, &password_hash, &role.as_str(), &now_utc()],
+                &[&username, &password_hash, &role.as_str(), &now, &actor],
             )
             .map_err(|err| pg_conflict_or(err, &format!("username '{username}'")))?;
         Ok(user_from_row(&row))
@@ -104,12 +115,15 @@ impl PgStore {
         token_hash: &str,
         user_id: i64,
         expires_at: &str,
+        actor: &str,
     ) -> StoreResult<()> {
         let mut client = self.client()?;
+        let now = now_utc();
         client.execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) \
-             VALUES ($1, $2, $3, $4)",
-            &[&token_hash, &user_id, &expires_at, &now_utc()],
+            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at, modified_at, \
+                                   created_by, modified_by) \
+             VALUES ($1, $2, $3, $4, $4, $5, $5)",
+            &[&token_hash, &user_id, &expires_at, &now, &actor],
         )?;
         Ok(())
     }
@@ -118,9 +132,12 @@ impl PgStore {
         let mut client = self.client()?;
         Ok(client
             .query_opt(
-                "SELECT s.token_hash, s.user_id, s.expires_at, s.created_at, \
+                "SELECT s.token_hash, s.user_id, s.expires_at, s.created_at, s.modified_at, \
+                        s.created_by, s.modified_by, \
                         u.id, u.username, u.password_hash, u.role, \
-                        u.created_at AS user_created_at, u.disabled \
+                        u.created_at AS user_created_at, u.modified_at AS user_modified_at, \
+                        u.created_by AS user_created_by, u.modified_by AS user_modified_by, \
+                        u.disabled \
                  FROM sessions s JOIN users u ON u.id = s.user_id \
                  WHERE s.token_hash = $1 AND u.disabled = FALSE",
                 &[&token_hash],
@@ -133,6 +150,9 @@ impl PgStore {
                         user_id: row.get("user_id"),
                         expires_at: row.get("expires_at"),
                         created_at: row.get("created_at"),
+                        modified_at: row.get("modified_at"),
+                        created_by: row.get("created_by"),
+                        modified_by: row.get("modified_by"),
                     },
                     User {
                         id: row.get("id"),
@@ -140,6 +160,9 @@ impl PgStore {
                         password_hash: row.get("password_hash"),
                         role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
                         created_at: row.get("user_created_at"),
+                        modified_at: row.get("user_modified_at"),
+                        created_by: row.get("user_created_by"),
+                        modified_by: row.get("user_modified_by"),
                         disabled: row.get("disabled"),
                     },
                 )
@@ -161,15 +184,18 @@ impl PgStore {
         name: &str,
         key_hash: &str,
         role: Role,
+        actor: &str,
     ) -> StoreResult<ApiKeyRecord> {
         let mut client = self.client()?;
+        let now = now_utc();
         let row = client
             .query_one(
                 &format!(
-                    "INSERT INTO api_keys (name, key_hash, role, created_at) \
-                     VALUES ($1, $2, $3, $4) RETURNING {API_KEY_COLUMNS}"
+                    "INSERT INTO api_keys (name, key_hash, role, created_at, modified_at, \
+                                           created_by, modified_by) \
+                     VALUES ($1, $2, $3, $4, $4, $5, $5) RETURNING {API_KEY_COLUMNS}"
                 ),
-                &[&name, &key_hash, &role.as_str(), &now_utc()],
+                &[&name, &key_hash, &role.as_str(), &now, &actor],
             )
             .map_err(|err| pg_conflict_or(err, "api key"))?;
         Ok(api_key_from_row(&row))
@@ -210,20 +236,24 @@ impl PgStore {
             .collect())
     }
 
-    pub fn touch_api_key(&self, id: i64) -> StoreResult<()> {
+    pub fn touch_api_key(&self, id: i64, actor: &str) -> StoreResult<()> {
         let mut client = self.client()?;
+        let now = now_utc();
         client.execute(
-            "UPDATE api_keys SET last_used_at = $1 WHERE id = $2",
-            &[&now_utc(), &id],
+            "UPDATE api_keys SET last_used_at = $1, modified_at = $1, modified_by = $3 \
+             WHERE id = $2",
+            &[&now, &id, &actor],
         )?;
         Ok(())
     }
 
-    pub fn revoke_api_key(&self, id: i64) -> StoreResult<bool> {
+    pub fn revoke_api_key(&self, id: i64, actor: &str) -> StoreResult<bool> {
         let mut client = self.client()?;
+        let now = now_utc();
         Ok(client.execute(
-            "UPDATE api_keys SET revoked = TRUE WHERE id = $1 AND revoked = FALSE",
-            &[&id],
+            "UPDATE api_keys SET revoked = TRUE, modified_at = $2, modified_by = $3 \
+             WHERE id = $1 AND revoked = FALSE",
+            &[&id, &now, &actor],
         )? > 0)
     }
 }

@@ -8,6 +8,9 @@ export interface StoredRecord {
   punch: number;
   source: string;
   created_at: string;
+  modified_at: string;
+  created_by: string;
+  modified_by: string;
 }
 
 export interface MonthlyRow {

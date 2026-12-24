@@ -60,6 +60,7 @@ export default function UsersPanel() {
               render: (_, r) => <Tag color={r.role === 'admin' ? 'blue' : 'default'}>{r.role}</Tag>,
             },
             { title: t('createdAt'), dataIndex: 'created_at' },
+            { title: t('modifiedBy'), dataIndex: 'modified_by' },
             {
               title: t('colActions'),
               render: (_, r) => (

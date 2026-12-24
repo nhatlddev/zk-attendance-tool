@@ -5,6 +5,9 @@ export interface Account {
   username: string;
   role: Role;
   created_at: string;
+  modified_at: string;
+  created_by: string;
+  modified_by: string;
   disabled: boolean;
 }
 

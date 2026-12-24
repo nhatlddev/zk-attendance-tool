@@ -81,15 +81,21 @@ fn postgres_migrations_idempotent_and_user_crud() {
         let store = Store::open_postgres(&url).unwrap();
         assert_eq!(store.user_count().unwrap(), 0);
 
-        let admin = store.create_user("admin", "hash-a", Role::Admin).unwrap();
+        let admin = store
+            .create_user("admin", "hash-a", Role::Admin, "admin")
+            .unwrap();
         assert!(admin.id > 0);
+        // Audit columns (migration v3): actor + UTC timestamps.
+        assert_eq!(admin.created_by, "admin");
+        assert_eq!(admin.modified_by, "admin");
+        assert!(admin.created_at.ends_with('Z'));
         let err = store
-            .create_user("admin", "hash-x", Role::Viewer)
+            .create_user("admin", "hash-x", Role::Viewer, "admin")
             .unwrap_err();
         assert!(matches!(err, StoreError::Conflict(_)), "got: {err}");
 
         store
-            .create_session("token-hash", admin.id, "2999-01-01T00:00:00Z")
+            .create_session("token-hash", admin.id, "2999-01-01T00:00:00Z", "admin")
             .unwrap();
         let (session, user) = store.session_user("token-hash").unwrap().unwrap();
         assert_eq!(session.user_id, admin.id);
@@ -97,13 +103,18 @@ fn postgres_migrations_idempotent_and_user_crud() {
         assert!(store.delete_session("token-hash").unwrap());
 
         let key = store
-            .create_api_key("ci", "key-hash", Role::Viewer)
+            .create_api_key("ci", "key-hash", Role::Viewer, "admin")
             .unwrap();
         assert_eq!(
             store.api_key_by_hash("key-hash").unwrap().unwrap().id,
             key.id
         );
-        assert!(store.revoke_api_key(key.id).unwrap());
+        store.touch_api_key(key.id, "api-key:ci").unwrap();
+        assert_eq!(
+            store.api_key_by_id(key.id).unwrap().unwrap().modified_by,
+            "api-key:ci"
+        );
+        assert!(store.revoke_api_key(key.id, "admin").unwrap());
         assert!(store.api_key_by_hash("key-hash").unwrap().is_none());
 
         // Backup/restore are SQLite-only, with a typed error.
@@ -129,30 +140,47 @@ fn postgres_devices_attendance_reports_audit() {
     let result = std::panic::catch_unwind(|| {
         let store = Store::open_postgres(&url).unwrap();
         store
-            .upsert_device(&DeviceUpsert {
-                ip: "192.168.1.201".to_string(),
-                port: 4370,
-                name: Some("Gate".to_string()),
-                users_count: Some(2),
-                ..Default::default()
-            })
+            .upsert_device(
+                &DeviceUpsert {
+                    ip: "192.168.1.201".to_string(),
+                    port: 4370,
+                    name: Some("Gate".to_string()),
+                    users_count: Some(2),
+                    ..Default::default()
+                },
+                "admin",
+            )
             .unwrap();
         let devices = store.list_devices().unwrap();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].status, DeviceStatus::Online);
         // Transition-only history: online (upsert), offline, offline again.
         assert!(store
-            .set_device_status("192.168.1.201", 4370, DeviceStatus::Offline, "timeout")
+            .set_device_status(
+                "192.168.1.201",
+                4370,
+                DeviceStatus::Offline,
+                "timeout",
+                "admin"
+            )
             .unwrap());
         assert!(!store
-            .set_device_status("192.168.1.201", 4370, DeviceStatus::Offline, "timeout")
+            .set_device_status(
+                "192.168.1.201",
+                4370,
+                DeviceStatus::Offline,
+                "timeout",
+                "admin"
+            )
             .unwrap());
         let (history, total) = store
             .device_status_history("192.168.1.201", 4370, 10, 0)
             .unwrap();
         assert_eq!(total, 2);
         assert_eq!(history[0].status, DeviceStatus::Offline);
-        store.record_sync("192.168.1.201", 4370, None).unwrap();
+        store
+            .record_sync("192.168.1.201", 4370, None, "system")
+            .unwrap();
         assert_eq!(
             store.list_devices().unwrap()[0].status,
             DeviceStatus::Online
@@ -166,6 +194,7 @@ fn postgres_devices_attendance_reports_audit() {
                     ("1".to_string(), "An Nguyen".to_string()),
                     ("2".to_string(), "Binh Tran".to_string()),
                 ],
+                "admin",
             )
             .unwrap();
         let (found, total) = store.search_employees(Some("an"), 10, 0).unwrap();
@@ -176,9 +205,9 @@ fn postgres_devices_attendance_reports_audit() {
             record("1", "2026-12-23 17:00:00", 1),
             record("2", "2026-12-23 08:05:00", 0),
         ];
-        assert_eq!(store.insert_attendance(&records).unwrap(), 3);
+        assert_eq!(store.insert_attendance(&records, "admin").unwrap(), 3);
         // Dedup: re-inserting the same batch inserts nothing.
-        assert_eq!(store.insert_attendance(&records).unwrap(), 0);
+        assert_eq!(store.insert_attendance(&records, "admin").unwrap(), 0);
         assert_eq!(store.attendance_count().unwrap(), 3);
 
         let (page, total) = store

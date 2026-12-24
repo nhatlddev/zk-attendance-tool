@@ -17,6 +17,14 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   writes to the blocking capture pump.
 
 ### Added
+- Professional audit columns on every table (`created_at`,
+  `modified_at`, `created_by`, `modified_by`, schema v3 on SQLite and
+  PostgreSQL, backfilled on upgrade) with the acting user recorded
+  on every write (`system` for background sync/live/startup).
+  Audit/system timestamps are stored in UTC; clients send
+  `X-Timezone: Asia/Bangkok` (IANA name or `+07:00`) to receive
+  them converted with offset — the dashboard sends the browser
+  timezone automatically. Punch timestamps stay device-local.
 - PostgreSQL as a selectable alternative to SQLite: the first-run
   setup wizard gains a database step (SQLite default with optional
   path, or PostgreSQL host/port/database/username/password with a

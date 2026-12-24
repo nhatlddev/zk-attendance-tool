@@ -94,6 +94,7 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
               { title: t('colStatus'), render: (_, r) => <StatusTag status={r.status} /> },
               { title: t('colLastSeen'), dataIndex: 'last_seen' },
               { title: t('colLastSync'), dataIndex: 'last_sync_at' },
+              { title: t('modifiedBy'), dataIndex: 'modified_by' },
               { title: t('colLastError'), dataIndex: 'last_error', ellipsis: true },
               {
                 title: t('colActions'),

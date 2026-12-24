@@ -34,6 +34,7 @@ use super::docs;
 use super::query::{param, parse_query};
 use super::response::Response;
 use super::router::AppState;
+use super::timezone::ClientTimezone;
 use crate::application::dto::{
     CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, DatabaseChoiceRequest,
     ProbeRequest, StatusResponse, SyncRequest,
@@ -619,6 +620,10 @@ pub async fn live(
     use tokio_stream::wrappers::BroadcastStream;
     use tokio_stream::StreamExt;
 
+    let timezone = match ClientTimezone::from_headers(&headers) {
+        Ok(timezone) => timezone,
+        Err(err) => return Response::from_error(&err).into_response(),
+    };
     let result = async {
         let principal = authenticate(&state, &headers).await?;
         require_method(&method, "GET")?;
@@ -632,11 +637,13 @@ pub async fn live(
     .await;
     match result {
         Ok(receiver) => {
-            let stream = BroadcastStream::new(receiver).map(|item| {
+            let stream = BroadcastStream::new(receiver).map(move |item| {
                 let event = match item {
-                    Ok(event) => Event::default()
-                        .event(event.event)
-                        .data(event.data.to_string()),
+                    Ok(event) => {
+                        let mut data = event.data;
+                        timezone.convert_value(&mut data);
+                        Event::default().event(event.event).data(data.to_string())
+                    }
                     Err(_) => Event::default()
                         .event("error")
                         .data(r#"{"error":"subscriber lagged, events dropped"}"#),

@@ -4,5 +4,8 @@ export interface Employee {
   user_id_on_device: string;
   name: string;
   privilege: number;
-  updated_at: string;
+  created_at: string;
+  modified_at: string;
+  created_by: string;
+  modified_by: string;
 }

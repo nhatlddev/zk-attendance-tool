@@ -184,12 +184,15 @@ impl DeviceService {
                     port,
                     DeviceStatus::Offline,
                     &err.to_string(),
+                    actor,
                 );
                 return Err(err.into());
             }
         };
-        self.store.upsert_device(&device_upsert(&outcome.device))?;
-        self.store.upsert_employees(&ip, port, &outcome.users)?;
+        self.store
+            .upsert_device(&device_upsert(&outcome.device), actor)?;
+        self.store
+            .upsert_employees(&ip, port, &outcome.users, actor)?;
         self.audit(
             actor,
             "probe",
@@ -231,7 +234,7 @@ impl DeviceService {
         }
         let outcome = self.gateway.scan(targets)?;
         for device in &outcome.devices {
-            self.store.upsert_device(&device_upsert(device))?;
+            self.store.upsert_device(&device_upsert(device), actor)?;
         }
         self.audit(
             actor,
@@ -282,13 +285,18 @@ impl DeviceService {
                     port,
                     DeviceStatus::Offline,
                     &err.to_string(),
+                    actor,
                 );
                 return Err(err.into());
             }
         };
-        let _ =
-            self.store
-                .set_device_status(&ip, port, DeviceStatus::Online, "attendance download ok");
+        let _ = self.store.set_device_status(
+            &ip,
+            port,
+            DeviceStatus::Online,
+            "attendance download ok",
+            actor,
+        );
         let inserts: Vec<AttendanceInsert> = outcome
             .records
             .iter()
@@ -305,7 +313,7 @@ impl DeviceService {
                 },
             })
             .collect();
-        let stored = self.store.insert_attendance(&inserts)?;
+        let stored = self.store.insert_attendance(&inserts, actor)?;
         // Record timestamps use "YYYY-MM-DD HH:MM:SS", so string
         // comparison against the normalized bounds is chronological.
         let records: Vec<_> = outcome
