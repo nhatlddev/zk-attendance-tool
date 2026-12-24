@@ -8,14 +8,19 @@ use crate::now_utc;
 use crate::store::like_pattern;
 
 impl PgStore {
-    pub fn insert_attendance(&self, records: &[AttendanceInsert]) -> StoreResult<usize> {
+    pub fn insert_attendance(
+        &self,
+        records: &[AttendanceInsert],
+        actor: &str,
+    ) -> StoreResult<usize> {
         let mut client = self.client()?;
         let mut tx = client.transaction()?;
         let now = now_utc();
         let stmt = tx.prepare(
             "INSERT INTO attendance_records \
-             (device_ip, device_port, user_id_on_device, timestamp, status, punch, source, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+             (device_ip, device_port, user_id_on_device, timestamp, status, punch, source, \
+              created_at, updated_at, created_by, updated_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $9) \
              ON CONFLICT (device_ip, device_port, user_id_on_device, timestamp, status, punch) \
              DO NOTHING",
         )?;
@@ -32,6 +37,7 @@ impl PgStore {
                     &i32::from(record.punch),
                     &record.source,
                     &now,
+                    &actor,
                 ],
             )? as usize;
         }
@@ -76,7 +82,7 @@ impl PgStore {
                 &format!(
                     "SELECT a.device_ip, a.device_port, a.user_id_on_device, \
                             e.name AS user_name, a.timestamp, a.status, a.punch, \
-                            a.source, a.created_at \
+                            a.source, a.created_at, a.updated_at, a.created_by, a.updated_by \
                      FROM attendance_records a \
                      LEFT JOIN employees e \
                        ON e.device_ip = a.device_ip AND e.device_port = a.device_port \
@@ -105,6 +111,9 @@ impl PgStore {
                 punch: row.get::<_, i32>("punch") as u8,
                 source: row.get("source"),
                 created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+                created_by: row.get("created_by"),
+                updated_by: row.get("updated_by"),
             })
             .collect();
         Ok((rows, total))

@@ -34,6 +34,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tower = { version = "0.5", features = ["util"] }
 chrono = "0.4"
+# IANA timezone database for the X-Timezone response conversion.
+chrono-tz = "0.10"
 csv = "1.4"
 eframe = "0.32"
 egui_extras = "0.32"

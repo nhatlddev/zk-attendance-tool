@@ -23,6 +23,7 @@ use axum::routing::any;
 use axum::Router;
 
 use super::handlers;
+use super::timezone::timezone_middleware;
 use crate::application::{AuthService, DeviceService, SetupService};
 
 /// Shared state handed to every handler.
@@ -105,6 +106,7 @@ pub fn build_router(state: AppState) -> Router {
             any(handlers::restore).layer(DefaultBodyLimit::max(MAX_RESTORE_BYTES)),
         )
         .fallback(handlers::unknown_path)
+        .layer(axum::middleware::from_fn(timezone_middleware))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }

@@ -17,6 +17,9 @@ fn user_from_row(row: &Row<'_>) -> rusqlite::Result<User> {
         // least-privileged one rather than failing the whole query.
         role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
         created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        created_by: row.get("created_by")?,
+        updated_by: row.get("updated_by")?,
         disabled: row.get::<_, i64>("disabled")? != 0,
     })
 }
@@ -29,13 +32,18 @@ fn api_key_from_row(row: &Row<'_>) -> rusqlite::Result<ApiKeyRecord> {
         key_hash: row.get("key_hash")?,
         role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
         created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        created_by: row.get("created_by")?,
+        updated_by: row.get("updated_by")?,
         last_used_at: row.get("last_used_at")?,
         revoked: row.get::<_, i64>("revoked")? != 0,
     })
 }
 
-const USER_COLUMNS: &str = "id, username, password_hash, role, created_at, disabled";
-const API_KEY_COLUMNS: &str = "id, name, key_hash, role, created_at, last_used_at, revoked";
+const USER_COLUMNS: &str =
+    "id, username, password_hash, role, created_at, updated_at, created_by, updated_by, disabled";
+const API_KEY_COLUMNS: &str = "id, name, key_hash, role, created_at, updated_at, created_by, \
+    updated_by, last_used_at, revoked";
 
 impl SqliteStore {
     // ---- users ----
@@ -53,11 +61,15 @@ impl SqliteStore {
         username: &str,
         password_hash: &str,
         role: Role,
+        actor: &str,
     ) -> StoreResult<User> {
         let conn = self.lock()?;
+        let now = now_utc();
         conn.execute(
-            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![username, password_hash, role.as_str(), now_utc()],
+            "INSERT INTO users (username, password_hash, role, created_at, updated_at, \
+                                created_by, updated_by) \
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
+            params![username, password_hash, role.as_str(), now, actor],
         )
         .map_err(|err| conflict_or(err, &format!("username '{username}'")))?;
         let id = conn.last_insert_rowid();
@@ -114,12 +126,15 @@ impl SqliteStore {
         token_hash: &str,
         user_id: i64,
         expires_at: &str,
+        actor: &str,
     ) -> StoreResult<()> {
         let conn = self.lock()?;
+        let now = now_utc();
         conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) \
-             VALUES (?1, ?2, ?3, ?4)",
-            params![token_hash, user_id, expires_at, now_utc()],
+            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at, updated_at, \
+                                   created_by, updated_by) \
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
+            params![token_hash, user_id, expires_at, now, actor],
         )?;
         Ok(())
     }
@@ -131,8 +146,11 @@ impl SqliteStore {
         let conn = self.lock()?;
         Ok(conn
             .query_row(
-                "SELECT s.token_hash, s.user_id, s.expires_at, s.created_at, \
-                        u.id, u.username, u.password_hash, u.role, u.created_at AS user_created_at, u.disabled \
+                "SELECT s.token_hash, s.user_id, s.expires_at, s.created_at, s.updated_at, \
+                        s.created_by, s.updated_by, \
+                        u.id, u.username, u.password_hash, u.role, u.created_at AS user_created_at, \
+                        u.updated_at AS user_updated_at, u.created_by AS user_created_by, \
+                        u.updated_by AS user_updated_by, u.disabled \
                  FROM sessions s JOIN users u ON u.id = s.user_id \
                  WHERE s.token_hash = ?1 AND u.disabled = 0",
                 params![token_hash],
@@ -144,6 +162,9 @@ impl SqliteStore {
                             user_id: row.get("user_id")?,
                             expires_at: row.get("expires_at")?,
                             created_at: row.get("created_at")?,
+                            updated_at: row.get("updated_at")?,
+                            created_by: row.get("created_by")?,
+                            updated_by: row.get("updated_by")?,
                         },
                         User {
                             id: row.get("id")?,
@@ -151,6 +172,9 @@ impl SqliteStore {
                             password_hash: row.get("password_hash")?,
                             role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
                             created_at: row.get("user_created_at")?,
+                            updated_at: row.get("user_updated_at")?,
+                            created_by: row.get("user_created_by")?,
+                            updated_by: row.get("user_updated_by")?,
                             disabled: row.get::<_, i64>("disabled")? != 0,
                         },
                     ))
@@ -182,11 +206,15 @@ impl SqliteStore {
         name: &str,
         key_hash: &str,
         role: Role,
+        actor: &str,
     ) -> StoreResult<ApiKeyRecord> {
         let conn = self.lock()?;
+        let now = now_utc();
         conn.execute(
-            "INSERT INTO api_keys (name, key_hash, role, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![name, key_hash, role.as_str(), now_utc()],
+            "INSERT INTO api_keys (name, key_hash, role, created_at, updated_at, \
+                                   created_by, updated_by) \
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
+            params![name, key_hash, role.as_str(), now, actor],
         )
         .map_err(|err| conflict_or(err, "api key"))?;
         let id = conn.last_insert_rowid();
@@ -231,22 +259,25 @@ impl SqliteStore {
     }
 
     /// Record a successful authentication with this key.
-    pub fn touch_api_key(&self, id: i64) -> StoreResult<()> {
+    pub fn touch_api_key(&self, id: i64, actor: &str) -> StoreResult<()> {
         let conn = self.lock()?;
+        let now = now_utc();
         conn.execute(
-            "UPDATE api_keys SET last_used_at = ?1 WHERE id = ?2",
-            params![now_utc(), id],
+            "UPDATE api_keys SET last_used_at = ?1, updated_at = ?1, updated_by = ?3 \
+             WHERE id = ?2",
+            params![now, id, actor],
         )?;
         Ok(())
     }
 
     /// Revoke a key (kept for audit history). Returns whether a live
     /// key was revoked.
-    pub fn revoke_api_key(&self, id: i64) -> StoreResult<bool> {
+    pub fn revoke_api_key(&self, id: i64, actor: &str) -> StoreResult<bool> {
         let conn = self.lock()?;
         Ok(conn.execute(
-            "UPDATE api_keys SET revoked = 1 WHERE id = ?1 AND revoked = 0",
-            params![id],
+            "UPDATE api_keys SET revoked = 1, updated_at = ?2, updated_by = ?3 \
+             WHERE id = ?1 AND revoked = 0",
+            params![id, now_utc(), actor],
         )? > 0)
     }
 }

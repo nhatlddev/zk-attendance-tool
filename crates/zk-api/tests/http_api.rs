@@ -721,7 +721,7 @@ async fn setup_login_me_logout_flow() {
         .await;
     assert_eq!(login.status, StatusCode::OK);
     let token = login.json()["token"].as_str().unwrap().to_string();
-    let bearer = format!("Bearer {token}");
+    let bearer = token;
 
     // Bearer and cookie both authenticate; /me reports the account.
     let me = app
@@ -1613,4 +1613,78 @@ async fn restore_body_limit_is_route_specific() {
         "{}",
         response.text()
     );
+}
+
+#[tokio::test]
+async fn timezone_header_converts_audit_timestamps() {
+    let app = app();
+    let token = app.setup_admin().await;
+    let bearer = token;
+
+    // No header: UTC with Z, audit fields present.
+    let response = app
+        .call(
+            "GET",
+            "/api/v1/users",
+            "",
+            &[("authorization", bearer.as_str())],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let user = &response.json()["users"][0];
+    assert!(user["created_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(user["created_by"], "admin");
+    assert_eq!(user["updated_by"], "admin");
+
+    // Asia/Bangkok: same instant at +07:00.
+    let response = app
+        .call(
+            "GET",
+            "/api/v1/users",
+            "",
+            &[
+                ("authorization", bearer.as_str()),
+                ("x-timezone", "Asia/Bangkok"),
+            ],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let converted = response.json()["users"][0]["created_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(converted.ends_with("+07:00"), "got {converted}");
+
+    // Fixed offset form works too.
+    let response = app
+        .call(
+            "GET",
+            "/api/v1/users",
+            "",
+            &[("authorization", bearer.as_str()), ("x-timezone", "+07:00")],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        response.json()["users"][0]["created_at"].as_str().unwrap(),
+        converted
+    );
+
+    // Invalid timezone is a clear 400, not a silent fallback.
+    let response = app
+        .call(
+            "GET",
+            "/api/v1/users",
+            "",
+            &[
+                ("authorization", bearer.as_str()),
+                ("x-timezone", "Mars/Olympus"),
+            ],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert!(response.json()["error"]
+        .as_str()
+        .unwrap()
+        .contains("X-Timezone"));
 }
