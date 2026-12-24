@@ -101,6 +101,7 @@ pub fn run(config: ApiConfig) -> Result<(), ApiError> {
         application::service::DeviceServiceOptions {
             sync_interval_secs: config.sync_interval_secs,
             webhook: config.webhook.clone(),
+            user_id_width: config.user_id_width,
         },
     ));
     let state = AppState {

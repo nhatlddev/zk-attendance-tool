@@ -789,6 +789,33 @@
     ],
     "type": "object"
    },
+   "MonthlyDayRow": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "example": "2026-12-17"
+     },
+     "first_punch": {
+      "type": "string",
+      "example": "2026-12-17 07:58:00"
+     },
+     "last_punch": {
+      "type": "string",
+      "example": "2026-12-17 17:45:00"
+     },
+     "punch_count": {
+      "format": "int64",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "date",
+     "first_punch",
+     "last_punch",
+     "punch_count"
+    ],
+    "type": "object"
+   },
    "MonthlyReportResponse": {
     "properties": {
      "count": {
@@ -818,12 +845,6 @@
       "format": "int64",
       "type": "integer"
      },
-     "device_ip": {
-      "type": "string"
-     },
-     "device_port": {
-      "type": "integer"
-     },
      "first_punch": {
       "type": "string"
      },
@@ -840,16 +861,21 @@
      "user_name": {
       "nullable": true,
       "type": "string"
+     },
+     "days": {
+      "items": {
+       "$ref": "#/components/schemas/MonthlyDayRow"
+      },
+      "type": "array"
      }
     },
     "required": [
-     "device_ip",
-     "device_port",
      "user_id_on_device",
      "punch_count",
      "days_present",
      "first_punch",
-     "last_punch"
+     "last_punch",
+     "days"
     ],
     "type": "object"
    },

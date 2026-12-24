@@ -7,7 +7,7 @@ use rusqlite::params;
 use super::like_pattern;
 use super::sqlite::SqliteStore;
 use crate::error::StoreResult;
-use crate::model::{Employee, MonthlySummaryRow, OverviewStats};
+use crate::model::{assemble_monthly, Employee, MonthlyDayRow, MonthlySummaryRow, OverviewStats};
 
 impl SqliteStore {
     /// Counters for the dashboard overview. `today` is `YYYY-MM-DD`
@@ -81,36 +81,37 @@ impl SqliteStore {
     }
 
     /// Monthly summary between normalized `from`/`to` timestamp bounds
-    /// (inclusive): one row per employee per device with punch count,
-    /// distinct days present and first/last punch of the month.
+    /// (inclusive): one row per employee across all devices, with
+    /// per-day first/last punch detail. Name resolves from any
+    /// device's directory row for the (normalized) code.
     pub fn monthly_summary(&self, from: &str, to: &str) -> StoreResult<Vec<MonthlySummaryRow>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT a.device_ip, a.device_port, a.user_id_on_device, \
-                    e.name AS user_name, COUNT(*) AS punch_count, \
-                    COUNT(DISTINCT substr(a.timestamp, 1, 10)) AS days_present, \
+            "SELECT a.user_id_on_device AS user_id, \
+                    (SELECT e.name FROM employees e \
+                      WHERE e.user_id_on_device = a.user_id_on_device \
+                        AND e.name <> '' LIMIT 1) AS user_name, \
+                    substr(a.timestamp, 1, 10) AS date, \
                     MIN(a.timestamp) AS first_punch, \
-                    MAX(a.timestamp) AS last_punch \
+                    MAX(a.timestamp) AS last_punch, \
+                    COUNT(*) AS punch_count \
              FROM attendance_records a \
-             LEFT JOIN employees e \
-               ON e.device_ip = a.device_ip AND e.device_port = a.device_port \
-              AND e.user_id_on_device = a.user_id_on_device \
              WHERE a.timestamp >= ?1 AND a.timestamp <= ?2 \
-             GROUP BY a.device_ip, a.device_port, a.user_id_on_device \
-             ORDER BY e.name COLLATE NOCASE, a.user_id_on_device, a.device_ip",
+             GROUP BY a.user_id_on_device, substr(a.timestamp, 1, 10) \
+             ORDER BY a.user_id_on_device, date",
         )?;
         let rows = stmt.query_map(params![from, to], |row| {
-            Ok(MonthlySummaryRow {
-                device_ip: row.get("device_ip")?,
-                device_port: row.get::<_, i64>("device_port")? as u16,
-                user_id_on_device: row.get("user_id_on_device")?,
-                user_name: row.get("user_name")?,
-                punch_count: row.get("punch_count")?,
-                days_present: row.get("days_present")?,
-                first_punch: row.get("first_punch")?,
-                last_punch: row.get("last_punch")?,
-            })
+            Ok((
+                row.get::<_, String>("user_id")?,
+                row.get::<_, Option<String>>("user_name")?,
+                MonthlyDayRow {
+                    date: row.get("date")?,
+                    first_punch: row.get("first_punch")?,
+                    last_punch: row.get("last_punch")?,
+                    punch_count: row.get("punch_count")?,
+                },
+            ))
         })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        Ok(assemble_monthly(rows.collect::<Result<Vec<_>, _>>()?))
     }
 }

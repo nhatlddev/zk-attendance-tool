@@ -245,6 +245,6 @@ mod tests {
             versions
         };
         assert_eq!(versions(runner_sqlite()), versions(runner_postgres()));
-        assert_eq!(latest_version(), 3);
+        assert_eq!(latest_version(), 4);
     }
 }

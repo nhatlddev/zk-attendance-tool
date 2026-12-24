@@ -1251,7 +1251,13 @@ async fn employees_directory_search_and_paging() {
 async fn stored_attendance_search_matches_name_and_id() {
     let (app, admin) = seeded_app().await;
     let headers = [("Authorization", admin.as_str())];
-    for (query, expected) in [("search=An", 3), ("search=1", 3), ("search=zzz", 0)] {
+    for (query, expected) in [
+        ("search=An", 3),
+        ("search=1", 3),
+        ("search=1", 3),
+        ("user_id=1", 3),
+        ("search=zzz", 0),
+    ] {
         let response = app
             .call(
                 "GET",
@@ -1282,6 +1288,13 @@ async fn monthly_report_aggregates_punches() {
     assert_eq!(row["days_present"], 3);
     assert_eq!(row["first_punch"], "2026-12-01 07:59:00");
     assert_eq!(row["last_punch"], "2026-12-23 17:30:00");
+    assert_eq!(row["user_id_on_device"], "1");
+    let days = row["days"].as_array().unwrap();
+    assert_eq!(days.len(), 3);
+    assert_eq!(days[0]["date"], "2026-12-01");
+    assert_eq!(days[0]["first_punch"], "2026-12-01 07:59:00");
+    assert_eq!(days[0]["last_punch"], "2026-12-01 07:59:00");
+    assert_eq!(days[0]["punch_count"], 1);
 
     let empty = app
         .call("GET", "/api/v1/reports/monthly?month=2026-11", "", &headers)

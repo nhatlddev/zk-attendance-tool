@@ -13,15 +13,21 @@ export interface StoredRecord {
   modified_by: string;
 }
 
+export interface MonthlyDay {
+  date: string;
+  first_punch: string;
+  last_punch: string;
+  punch_count: number;
+}
+
 export interface MonthlyRow {
   user_id_on_device: string;
   user_name: string | null;
-  device_ip: string;
-  device_port: number;
   punch_count: number;
   days_present: number;
   first_punch: string;
   last_punch: string;
+  days: MonthlyDay[];
 }
 
 export interface AttendanceFilters {

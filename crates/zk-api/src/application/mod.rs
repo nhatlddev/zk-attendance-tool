@@ -13,6 +13,7 @@ pub mod live;
 pub mod service;
 pub mod setup;
 pub mod sync;
+pub mod user_id;
 pub mod webhook;
 
 pub use auth::{AuthService, Credentials, Principal, PrincipalKind};

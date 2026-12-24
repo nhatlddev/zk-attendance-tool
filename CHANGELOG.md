@@ -7,6 +7,21 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Employee codes keep their leading zeros: firmware that reports
+  attendance user ids numerically (`00123456` arriving as `123456`)
+  no longer breaks employee matching. Numeric codes that are 1-2
+  digits short of `ZK_USER_ID_WIDTH` (default 8, `0` disables) are
+  zero-padded on ingest (probe, history, sync, live) and in search;
+  migration V4 pads stored rows and merges `123456`/`00123456`
+  duplicates. Much shorter codes (e.g. `734`) are deliberately left
+  unchanged: no real code is that short, so they stay visible as
+  anomalies to investigate instead of becoming fake employees.
+- Monthly report (`GET /api/v1/reports/monthly`) now groups by
+  employee across all devices (was one row per device) and includes
+  per-day detail (`days[]`: date, first punch = check-in, last
+  punch = check-out, punch count). The dashboard monthly tab
+  expands each employee into their daily table. `device_ip`/
+  `device_port` were removed from monthly rows.
 - Docs page table-of-contents links jump to sections again: the
   Ant Design Anchor now scrolls the app content container (the
   fixed-layout scroll area) instead of the window.

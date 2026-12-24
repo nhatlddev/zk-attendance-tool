@@ -159,6 +159,7 @@ variables:
 | `ZK_CONFIG_PATH` | `./zk-attendance.toml` | Setup-wizard config file holding the database choice (contains the PostgreSQL password — keep it private, never commit it). |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run bootstrap: when both are set and no account exists, this admin is created at startup. |
 | `ZK_SYNC_INTERVAL_SECS` | *(unset)* | Scheduled background sync of known devices, in seconds. |
+| `ZK_USER_ID_WIDTH` | `8` | Zero-pad numeric employee codes that are 1–2 digits short of this width (`123456` → `00123456`); much shorter codes stay unchanged so anomalies remain visible; `0` disables. |
 | `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Signed (HMAC-SHA256) webhook POSTs for new punches. |
 
 **Authentication.** After setup, every API endpoint requires one of: a

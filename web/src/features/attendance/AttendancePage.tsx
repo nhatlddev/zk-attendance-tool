@@ -6,7 +6,7 @@ import { useI18n } from '../../i18n';
 import PageHeader from '../../shared/components/PageHeader';
 import { useDevices } from '../devices/hooks';
 import { useAttendance, useExportAttendance, useMonthly } from './hooks';
-import type { AttendanceFilters, MonthlyRow, StoredRecord } from './types';
+import type { AttendanceFilters, MonthlyDay, MonthlyRow, StoredRecord } from './types';
 
 export default function AttendancePage() {
   const { t } = useI18n();
@@ -111,15 +111,31 @@ export default function AttendancePage() {
                     </Button>
                   </Space>
                   <Table<MonthlyRow>
-                    rowKey={(r) => `${r.device_ip}-${r.user_id_on_device}`}
+                    rowKey={(r) => r.user_id_on_device}
                     loading={monthly.isFetching}
                     dataSource={monthly.data ?? []}
                     pagination={false}
+                    expandable={{
+                      expandedRowRender: (r) => (
+                        <Table<MonthlyDay>
+                          rowKey={(d) => d.date}
+                          dataSource={r.days}
+                          pagination={false}
+                          size="small"
+                          columns={[
+                            { title: t('colDate'), dataIndex: 'date' },
+                            { title: t('colCheckIn'), render: (_, d) => d.first_punch.slice(11) },
+                            { title: t('colCheckOut'), render: (_, d) => d.last_punch.slice(11) },
+                            { title: t('colPunchCount'), dataIndex: 'punch_count' },
+                          ]}
+                        />
+                      ),
+                    }}
                     columns={[
                       { title: t('colEmployee'), render: (_, r) => r.user_name || r.user_id_on_device },
-                      { title: t('colDevice'), render: (_, r) => `${r.device_ip}:${r.device_port}` },
-                      { title: t('colPunchCount'), dataIndex: 'punch_count' },
+                      { title: t('colUserId'), dataIndex: 'user_id_on_device' },
                       { title: t('colDaysPresent'), dataIndex: 'days_present' },
+                      { title: t('colPunchCount'), dataIndex: 'punch_count' },
                       { title: t('colFirstPunch'), dataIndex: 'first_punch' },
                       { title: t('colLastPunch'), dataIndex: 'last_punch' },
                     ]}

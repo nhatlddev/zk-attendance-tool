@@ -272,6 +272,7 @@ Environment variables only; no config file, no secrets in the repo.
 | `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file. |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run admin bootstrap (both together; password ≥ 8 chars). |
 | `ZK_SYNC_INTERVAL_SECS` | `0` (off) | Background sync interval; persists last 7 days per known device. |
+| `ZK_USER_ID_WIDTH` | `8` | Zero-pad numeric employee codes 1–2 digits short of this width (firmware may drop leading zeros; much shorter codes unchanged so anomalies stay visible); `0` disables. |
 | `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Punch webhook target; secret enables HMAC signature header. |
 
 Parsing lives in `config.rs` (`ApiConfig::from_env`, pure
