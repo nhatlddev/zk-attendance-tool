@@ -1,5 +1,5 @@
 import { Alert, Card, Space, Table, Typography } from 'antd';
-import { ApiOutlined, CodeOutlined, ExclamationCircleOutlined, InfoCircleOutlined, LockOutlined, OrderedListOutlined, RocketOutlined, SettingOutlined, ToolOutlined } from '@ant-design/icons';
+import { ApiOutlined, CodeOutlined, ExclamationCircleOutlined, InfoCircleOutlined, LockOutlined, OrderedListOutlined, RocketOutlined, ClockCircleOutlined, SettingOutlined, ToolOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
 import CodeBlock from '../../../shared/components/CodeBlock';
 const Html = ({ html }: { html: string }) => <div className="guide-html" dangerouslySetInnerHTML={{ __html: html }} />;
@@ -25,6 +25,8 @@ export function ConfigSection() { const { td } = useI18n();
     <Alert type="warning" showIcon style={{ marginTop: 16 }} message={<Html html={td('config_security')} />} /></Card>; }
 export function AuthSection() { const { td } = useI18n(); return <Card id="auth" title={<><LockOutlined className="card-title-icon" />{td('auth_h')}</>}>
   <Html html={td('auth_p1')} /><Html html={td('auth_p2')} /><Html html={td('auth_p3')} /><Html html={td('auth_p4')} /></Card>; }
+export function TimezoneSection() { const { td } = useI18n(); return <Card id="timezone" title={<><ClockCircleOutlined className="card-title-icon" />{td('tz_h')}</>}>
+  <Html html={td('tz_p')} /></Card>; }
 export function WorkflowSection() { const { td } = useI18n(); return <Card id="workflow" title={<><OrderedListOutlined className="card-title-icon" />{td('workflow_h')}</>}>
   <Html html={td('workflow_p')} />
   {[1, 2, 3].map((n) => <div key={n}><Typography.Title level={5}>{td(`workflow_s${n}_h`)}</Typography.Title><Html html={td(`workflow_s${n}`)} /></div>)}

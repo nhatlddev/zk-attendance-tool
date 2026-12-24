@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
-use zk_store::{AttendanceInsert, DeviceStatus, Store};
+use zk_store::{AttendanceInsert, DeviceStatus, Store, SYSTEM_ACTOR};
 
 use super::webhook::WebhookNotifier;
 use crate::ports::{DeviceGateway, LiveEvent};
@@ -88,7 +88,7 @@ impl LiveHub {
         let hub_channels = Arc::clone(&self.channels);
         let actor = actor.to_string();
         tokio::task::spawn_blocking(move || {
-            let _ = store.ensure_device(&key.0, key.1);
+            let _ = store.ensure_device(&key.0, key.1, &actor);
             if let Err(err) = store.audit(&actor, "live_start", &format!("{}:{}", key.0, key.1)) {
                 eprintln!("zk-api: audit log write failed (live_start): {err}");
             }
@@ -145,6 +145,7 @@ fn pump(
                             *port,
                             DeviceStatus::Online,
                             "live capture active",
+                            SYSTEM_ACTOR,
                         );
                     }
                     "reconnecting" => {
@@ -153,6 +154,7 @@ fn pump(
                             *port,
                             DeviceStatus::Offline,
                             &format!("live capture reconnecting {detail}"),
+                            SYSTEM_ACTOR,
                         );
                     }
                     _ => {}
@@ -164,15 +166,18 @@ fn pump(
             }
             Some(LiveEvent::Punch(record)) => {
                 let inserted = store
-                    .insert_attendance(&[AttendanceInsert {
-                        device_ip: ip.clone(),
-                        device_port: *port,
-                        user_id_on_device: record.user_id.clone(),
-                        timestamp: record.timestamp.clone(),
-                        status: record.status,
-                        punch: record.punch,
-                        source: "live".to_string(),
-                    }])
+                    .insert_attendance(
+                        &[AttendanceInsert {
+                            device_ip: ip.clone(),
+                            device_port: *port,
+                            user_id_on_device: record.user_id.clone(),
+                            timestamp: record.timestamp.clone(),
+                            status: record.status,
+                            punch: record.punch,
+                            source: "live".to_string(),
+                        }],
+                        SYSTEM_ACTOR,
+                    )
                     .unwrap_or(0);
                 if inserted > 0 {
                     webhook.punch(ip, *port, &record);
@@ -182,12 +187,19 @@ fn pump(
                     data: json!({
                         "device": { "ip": ip, "port": port },
                         "record": record,
+                        "recorded_at": zk_store::now_utc(),
                         "stored": inserted > 0,
                     }),
                 });
             }
             Some(LiveEvent::Error(message)) => {
-                let _ = store.set_device_status(ip, *port, DeviceStatus::Offline, &message);
+                let _ = store.set_device_status(
+                    ip,
+                    *port,
+                    DeviceStatus::Offline,
+                    &message,
+                    SYSTEM_ACTOR,
+                );
                 let _ = sender.send(LiveStreamEvent {
                     event: "error",
                     data: json!({ "device": { "ip": ip, "port": port }, "error": message }),

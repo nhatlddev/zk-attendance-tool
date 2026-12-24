@@ -107,7 +107,7 @@ impl SyncService {
             entry.running = true;
             entry.last_started_at = Some(zk_store::now_utc());
         }
-        let result = self.run_sync(ip, port);
+        let result = self.run_sync(actor, ip, port);
         {
             let mut state = self.lock_state();
             let entry = state.entry((ip.to_string(), port)).or_default();
@@ -230,9 +230,9 @@ impl SyncService {
         );
     }
 
-    fn run_sync(&self, ip: &str, port: u16) -> SyncDeviceResult {
+    fn run_sync(&self, actor: &str, ip: &str, port: u16) -> SyncDeviceResult {
         let fail = |message: String| {
-            let _ = self.store.record_sync(ip, port, Some(&message));
+            let _ = self.store.record_sync(ip, port, Some(&message), actor);
             SyncDeviceResult {
                 ip: ip.to_string(),
                 port,
@@ -263,9 +263,9 @@ impl SyncService {
                 source: "history".to_string(),
             })
             .collect();
-        match self.store.insert_attendance(&inserts) {
+        match self.store.insert_attendance(&inserts, actor) {
             Ok(stored) => {
-                let _ = self.store.record_sync(ip, port, None);
+                let _ = self.store.record_sync(ip, port, None, actor);
                 SyncDeviceResult {
                     ip: ip.to_string(),
                     port,

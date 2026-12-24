@@ -133,6 +133,9 @@ pub struct AccountDto {
     pub username: String,
     pub role: Role,
     pub created_at: String,
+    pub updated_at: String,
+    pub created_by: String,
+    pub updated_by: String,
     pub disabled: bool,
 }
 
@@ -143,6 +146,9 @@ impl From<&User> for AccountDto {
             username: user.username.clone(),
             role: user.role,
             created_at: user.created_at.clone(),
+            updated_at: user.updated_at.clone(),
+            created_by: user.created_by.clone(),
+            updated_by: user.updated_by.clone(),
             disabled: user.disabled,
         }
     }
@@ -187,6 +193,9 @@ pub struct ApiKeyDto {
     pub name: String,
     pub role: Role,
     pub created_at: String,
+    pub updated_at: String,
+    pub created_by: String,
+    pub updated_by: String,
     pub last_used_at: Option<String>,
     pub revoked: bool,
 }
@@ -198,6 +207,9 @@ impl From<&ApiKeyRecord> for ApiKeyDto {
             name: key.name.clone(),
             role: key.role,
             created_at: key.created_at.clone(),
+            updated_at: key.updated_at.clone(),
+            created_by: key.created_by.clone(),
+            updated_by: key.updated_by.clone(),
             last_used_at: key.last_used_at.clone(),
             revoked: key.revoked,
         }

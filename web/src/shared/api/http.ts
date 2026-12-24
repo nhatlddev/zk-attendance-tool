@@ -21,6 +21,10 @@ export const setApiKey = (key: string): void => {
 
 export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const headers = { ...extra };
+  // Server stores audit/system timestamps in UTC and converts them
+  // to this zone in responses (see X-Timezone in the API docs).
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (timeZone) headers['X-Timezone'] = timeZone;
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const key = getApiKey();

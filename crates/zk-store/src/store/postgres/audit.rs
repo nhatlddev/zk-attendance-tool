@@ -8,9 +8,12 @@ use crate::now_utc;
 impl PgStore {
     pub fn audit(&self, actor: &str, action: &str, detail: &str) -> StoreResult<()> {
         let mut client = self.client()?;
+        let now = now_utc();
         client.execute(
-            "INSERT INTO audit_log (ts, actor, action, detail) VALUES ($1, $2, $3, $4)",
-            &[&now_utc(), &actor, &action, &detail],
+            "INSERT INTO audit_log (ts, actor, action, detail, \
+                                    created_at, updated_at, created_by, updated_by) \
+             VALUES ($1, $2, $3, $4, $1, $1, $2, $2)",
+            &[&now, &actor, &action, &detail],
         )?;
         Ok(())
     }
@@ -22,7 +25,8 @@ impl PgStore {
             .get(0);
         let entries = client
             .query(
-                "SELECT id, ts, actor, action, detail FROM audit_log \
+                "SELECT id, ts, actor, action, detail, \
+                        created_at, updated_at, created_by, updated_by FROM audit_log \
                  ORDER BY id DESC LIMIT $1 OFFSET $2",
                 &[&i64::from(limit), &i64::from(offset)],
             )?
@@ -33,6 +37,10 @@ impl PgStore {
                 actor: row.get("actor"),
                 action: row.get("action"),
                 detail: row.get("detail"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+                created_by: row.get("created_by"),
+                updated_by: row.get("updated_by"),
             })
             .collect();
         Ok((entries, total))

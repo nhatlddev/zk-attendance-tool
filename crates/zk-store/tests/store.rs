@@ -29,7 +29,9 @@ fn migrations_are_idempotent_and_versioned() {
     let _ = std::fs::remove_file(&path);
     {
         let store = Store::open(&path).unwrap();
-        store.create_user("admin", "hash", Role::Admin).unwrap();
+        store
+            .create_user("admin", "hash", Role::Admin, "admin")
+            .unwrap();
     }
     {
         let store = Store::open(&path).unwrap();
@@ -49,8 +51,12 @@ fn user_crud_and_uniqueness() {
     let store = Store::open_in_memory().unwrap();
     assert_eq!(store.user_count().unwrap(), 0);
 
-    let admin = store.create_user("admin", "hash-a", Role::Admin).unwrap();
-    let viewer = store.create_user("viewer", "hash-v", Role::Viewer).unwrap();
+    let admin = store
+        .create_user("admin", "hash-a", Role::Admin, "admin")
+        .unwrap();
+    let viewer = store
+        .create_user("viewer", "hash-v", Role::Viewer, "admin")
+        .unwrap();
     assert_eq!(store.user_count().unwrap(), 2);
     assert_eq!(store.list_users().unwrap().len(), 2);
     assert_eq!(
@@ -61,7 +67,7 @@ fn user_crud_and_uniqueness() {
 
     // Duplicate username is a typed conflict, not a raw SQL error.
     let err = store
-        .create_user("admin", "hash-x", Role::Viewer)
+        .create_user("admin", "hash-x", Role::Viewer, "admin")
         .unwrap_err();
     assert!(matches!(err, StoreError::Conflict(_)), "got: {err}");
 
@@ -78,9 +84,11 @@ fn user_crud_and_uniqueness() {
 #[test]
 fn sessions_join_user_and_cascade_on_delete() {
     let store = Store::open_in_memory().unwrap();
-    let user = store.create_user("admin", "hash", Role::Admin).unwrap();
+    let user = store
+        .create_user("admin", "hash", Role::Admin, "admin")
+        .unwrap();
     store
-        .create_session("token-hash", user.id, "2999-01-01T00:00:00Z")
+        .create_session("token-hash", user.id, "2999-01-01T00:00:00Z", "admin")
         .unwrap();
 
     let (session, found) = store.session_user("token-hash").unwrap().unwrap();
@@ -90,7 +98,7 @@ fn sessions_join_user_and_cascade_on_delete() {
 
     // Expired-session cleanup only removes expired rows.
     store
-        .create_session("old-hash", user.id, "2000-01-01T00:00:00Z")
+        .create_session("old-hash", user.id, "2000-01-01T00:00:00Z", "admin")
         .unwrap();
     assert_eq!(
         store
@@ -110,7 +118,7 @@ fn sessions_join_user_and_cascade_on_delete() {
 fn api_key_lifecycle() {
     let store = Store::open_in_memory().unwrap();
     let key = store
-        .create_api_key("payroll", "key-hash", Role::Viewer)
+        .create_api_key("payroll", "key-hash", Role::Viewer, "admin")
         .unwrap();
     assert_eq!(store.list_api_keys().unwrap().len(), 1);
     assert_eq!(
@@ -118,7 +126,7 @@ fn api_key_lifecycle() {
         key.id
     );
 
-    store.touch_api_key(key.id).unwrap();
+    store.touch_api_key(key.id, "api-key:payroll").unwrap();
     assert!(store
         .api_key_by_id(key.id)
         .unwrap()
@@ -127,8 +135,8 @@ fn api_key_lifecycle() {
         .is_some());
 
     // Revoked keys no longer authenticate but stay listed for audit.
-    assert!(store.revoke_api_key(key.id).unwrap());
-    assert!(!store.revoke_api_key(key.id).unwrap());
+    assert!(store.revoke_api_key(key.id, "admin").unwrap());
+    assert!(!store.revoke_api_key(key.id, "admin").unwrap());
     assert!(store.api_key_by_hash("key-hash").unwrap().is_none());
     let listed = store.list_api_keys().unwrap();
     assert!(listed[0].revoked);
@@ -140,14 +148,17 @@ fn api_key_lifecycle() {
 fn device_upsert_preserves_first_seen_and_known_fields() {
     let store = Store::open_in_memory().unwrap();
     store
-        .upsert_device(&DeviceUpsert {
-            ip: "192.168.1.201".to_string(),
-            port: 4370,
-            serial: Some("ABC123".to_string()),
-            name: Some("Gate".to_string()),
-            users_count: Some(42),
-            ..Default::default()
-        })
+        .upsert_device(
+            &DeviceUpsert {
+                ip: "192.168.1.201".to_string(),
+                port: 4370,
+                serial: Some("ABC123".to_string()),
+                name: Some("Gate".to_string()),
+                users_count: Some(42),
+                ..Default::default()
+            },
+            "admin",
+        )
         .unwrap();
     let first = store.list_devices().unwrap().remove(0);
     assert_eq!(first.serial.as_deref(), Some("ABC123"));
@@ -155,13 +166,16 @@ fn device_upsert_preserves_first_seen_and_known_fields() {
 
     // A later partial sighting refreshes counts but keeps identity data.
     store
-        .upsert_device(&DeviceUpsert {
-            ip: "192.168.1.201".to_string(),
-            port: 4370,
-            name: Some(String::new()),
-            records_count: Some(1000),
-            ..Default::default()
-        })
+        .upsert_device(
+            &DeviceUpsert {
+                ip: "192.168.1.201".to_string(),
+                port: 4370,
+                name: Some(String::new()),
+                records_count: Some(1000),
+                ..Default::default()
+            },
+            "admin",
+        )
         .unwrap();
     let devices = store.list_devices().unwrap();
     assert_eq!(devices.len(), 1);
@@ -179,7 +193,7 @@ fn employees_upsert_and_list() {
     ];
     assert_eq!(
         store
-            .upsert_employees("192.168.1.201", 4370, &users)
+            .upsert_employees("192.168.1.201", 4370, &users, "admin")
             .unwrap(),
         2
     );
@@ -189,6 +203,7 @@ fn employees_upsert_and_list() {
             "192.168.1.201",
             4370,
             &[("1".to_string(), "An Nguyen".to_string())],
+            "admin",
         )
         .unwrap();
     let employees = store.list_employees("192.168.1.201", 4370).unwrap();
@@ -205,6 +220,7 @@ fn attendance_dedup_filters_and_paging() {
             "192.168.1.201",
             4370,
             &[("1".to_string(), "An".to_string())],
+            "admin",
         )
         .unwrap();
     let batch = vec![
@@ -212,9 +228,9 @@ fn attendance_dedup_filters_and_paging() {
         record("1", "2026-12-01 17:30:00", 1),
         record("2", "2026-12-02 08:01:00", 0),
     ];
-    assert_eq!(store.insert_attendance(&batch).unwrap(), 3);
+    assert_eq!(store.insert_attendance(&batch, "admin").unwrap(), 3);
     // Re-downloading the same history inserts nothing new.
-    assert_eq!(store.insert_attendance(&batch).unwrap(), 0);
+    assert_eq!(store.insert_attendance(&batch, "admin").unwrap(), 0);
     assert_eq!(store.attendance_count().unwrap(), 3);
 
     let (page, total) = store
@@ -262,14 +278,21 @@ fn device_status_transitions_and_sync_state() {
     let store = Store::open_in_memory().unwrap();
     // Unknown -> offline is a transition; repeating it is not.
     assert!(store
-        .set_device_status("192.168.1.201", 4370, DeviceStatus::Offline, "timeout")
+        .set_device_status(
+            "192.168.1.201",
+            4370,
+            DeviceStatus::Offline,
+            "timeout",
+            "admin"
+        )
         .unwrap());
     assert!(!store
         .set_device_status(
             "192.168.1.201",
             4370,
             DeviceStatus::Offline,
-            "timeout again"
+            "timeout again",
+            "admin",
         )
         .unwrap());
     let device = &store.list_devices().unwrap()[0];
@@ -277,7 +300,9 @@ fn device_status_transitions_and_sync_state() {
     assert_eq!(device.last_error.as_deref(), Some("timeout again"));
 
     // A successful sync flips it online, stamps last_sync_at, clears error.
-    store.record_sync("192.168.1.201", 4370, None).unwrap();
+    store
+        .record_sync("192.168.1.201", 4370, None, "system")
+        .unwrap();
     let device = &store.list_devices().unwrap()[0];
     assert_eq!(device.status, DeviceStatus::Online);
     assert!(device.last_sync_at.is_some());
@@ -285,7 +310,7 @@ fn device_status_transitions_and_sync_state() {
 
     // Failed sync goes offline again; history has 3 transitions.
     store
-        .record_sync("192.168.1.201", 4370, Some("connection refused"))
+        .record_sync("192.168.1.201", 4370, Some("connection refused"), "system")
         .unwrap();
     let (history, total) = store
         .device_status_history("192.168.1.201", 4370, 10, 0)
@@ -297,52 +322,167 @@ fn device_status_transitions_and_sync_state() {
 }
 
 #[test]
-fn migration_v1_database_upgrades_to_v2() {
-    // Craft a v1 database (pre-status schema) and open it with Store.
-    let path = std::env::temp_dir().join(format!("zk-store-v1-{}.db", std::process::id()));
+fn migration_v2_database_gains_audit_columns_with_backfill() {
+    // Build a current DB with data, then roll it back to the v2 shape
+    // (drop every audit column v3 added, user_version = 2) and reopen:
+    // migration v3 must re-add the columns and backfill from the
+    // domain timestamps, with actor 'system' (audit_log keeps its
+    // original actor).
+    let path = std::env::temp_dir().join(format!("zk-store-v2-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .create_user("admin", "hash", Role::Admin, "admin")
+            .unwrap();
+        store
+            .upsert_device(
+                &DeviceUpsert {
+                    ip: "192.168.1.201".to_string(),
+                    port: 4370,
+                    ..Default::default()
+                },
+                "admin",
+            )
+            .unwrap();
+        store.audit("admin", "probe", "192.168.1.201:4370").unwrap();
+    }
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute_batch(
-            "CREATE TABLE devices (ip TEXT NOT NULL, port INTEGER NOT NULL, serial TEXT,
-                name TEXT, model TEXT, firmware TEXT, users_count INTEGER,
-                records_count INTEGER, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
-                PRIMARY KEY (ip, port));
-             INSERT INTO devices VALUES ('192.168.1.201', 4370, 'S1', 'Gate', NULL, NULL,
-                NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-             PRAGMA user_version = 1;",
+            "ALTER TABLE users DROP COLUMN updated_at;
+             ALTER TABLE users DROP COLUMN created_by;
+             ALTER TABLE users DROP COLUMN updated_by;
+             ALTER TABLE sessions DROP COLUMN updated_at;
+             ALTER TABLE sessions DROP COLUMN created_by;
+             ALTER TABLE sessions DROP COLUMN updated_by;
+             ALTER TABLE api_keys DROP COLUMN updated_at;
+             ALTER TABLE api_keys DROP COLUMN created_by;
+             ALTER TABLE api_keys DROP COLUMN updated_by;
+             ALTER TABLE devices DROP COLUMN created_at;
+             ALTER TABLE devices DROP COLUMN updated_at;
+             ALTER TABLE devices DROP COLUMN created_by;
+             ALTER TABLE devices DROP COLUMN updated_by;
+             ALTER TABLE employees DROP COLUMN created_at;
+             ALTER TABLE employees DROP COLUMN created_by;
+             ALTER TABLE employees DROP COLUMN updated_by;
+             ALTER TABLE attendance_records DROP COLUMN updated_at;
+             ALTER TABLE attendance_records DROP COLUMN created_by;
+             ALTER TABLE attendance_records DROP COLUMN updated_by;
+             ALTER TABLE audit_log DROP COLUMN created_at;
+             ALTER TABLE audit_log DROP COLUMN updated_at;
+             ALTER TABLE audit_log DROP COLUMN created_by;
+             ALTER TABLE audit_log DROP COLUMN updated_by;
+             ALTER TABLE device_status_events DROP COLUMN created_at;
+             ALTER TABLE device_status_events DROP COLUMN updated_at;
+             ALTER TABLE device_status_events DROP COLUMN created_by;
+             ALTER TABLE device_status_events DROP COLUMN updated_by;
+             PRAGMA user_version = 2;",
         )
         .unwrap();
     }
-    // v1 schema lacks the other tables, so only check the devices side
-    // via a fresh open after creating the rest is not possible; instead
-    // verify migrate() directly upgrades devices and bumps the version.
     {
-        let mut conn = rusqlite::Connection::open(&path).unwrap();
-        // Apply only the v2 step by pretending v1 tables exist: migrate
-        // runs v2 because user_version = 1.
-        zk_store::migrations::migrate(&mut conn).unwrap();
-        let version: i64 = conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, 2);
-        let status: String = conn
-            .query_row("SELECT status FROM devices", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(status, "unknown");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
+        let user = store.user_by_username("admin").unwrap().unwrap();
+        assert_eq!(user.updated_at, user.created_at);
+        assert_eq!(user.created_by, "system");
+        assert_eq!(user.updated_by, "system");
+        let device = store.list_devices().unwrap().remove(0);
+        assert_eq!(device.created_at, device.first_seen);
+        assert_eq!(device.updated_at, device.last_seen);
+        assert_eq!(device.created_by, "system");
+        let (entries, _) = store.list_audit(10, 0).unwrap();
+        assert_eq!(entries[0].created_at, entries[0].ts);
+        assert_eq!(entries[0].created_by, "admin");
+        // Idempotent: reopening does not re-apply.
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
     }
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(path.with_extension("db-wal"));
+    let _ = std::fs::remove_file(path.with_extension("db-shm"));
+}
+
+#[test]
+fn audit_columns_track_actor_on_insert_and_update() {
+    let store = Store::open_in_memory().unwrap();
+    let user = store
+        .create_user("admin", "hash", Role::Admin, "setup")
+        .unwrap();
+    assert_eq!(user.created_by, "setup");
+    assert_eq!(user.updated_by, "setup");
+    assert_eq!(user.created_at, user.updated_at);
+    assert!(
+        user.created_at.ends_with('Z'),
+        "UTC RFC3339: {}",
+        user.created_at
+    );
+
+    let key = store
+        .create_api_key("payroll", "key-hash", Role::Viewer, "admin")
+        .unwrap();
+    assert_eq!(key.created_by, "admin");
+    store.touch_api_key(key.id, "api-key:payroll").unwrap();
+    let key = store.api_key_by_id(key.id).unwrap().unwrap();
+    assert_eq!(key.updated_by, "api-key:payroll");
+    assert!(key.last_used_at.is_some());
+    assert!(store.revoke_api_key(key.id, "admin").unwrap());
+    let key = store.api_key_by_id(key.id).unwrap().unwrap();
+    assert_eq!(key.updated_by, "admin");
+    assert_eq!(key.created_by, "admin");
+
+    store
+        .upsert_employees(
+            "192.168.1.201",
+            4370,
+            &[("1".to_string(), "An".to_string())],
+            "admin",
+        )
+        .unwrap();
+    store
+        .upsert_employees(
+            "192.168.1.201",
+            4370,
+            &[("1".to_string(), "An Nguyen".to_string())],
+            "system",
+        )
+        .unwrap();
+    let employee = store
+        .list_employees("192.168.1.201", 4370)
+        .unwrap()
+        .remove(0);
+    assert_eq!(employee.created_by, "admin");
+    assert_eq!(employee.updated_by, "system");
+
+    store
+        .insert_attendance(&[record("1", "2026-12-23 08:01:00", 0)], "admin")
+        .unwrap();
+    let (page, _) = store
+        .list_attendance(&AttendanceFilter {
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    // Punch time stays device-local; audit time is UTC.
+    assert_eq!(page[0].timestamp, "2026-12-23 08:01:00");
+    assert!(page[0].created_at.ends_with('Z'));
+    assert_eq!(page[0].created_by, "admin");
 }
 
 #[test]
 fn reports_overview_employees_monthly_and_search() {
     let store = Store::open_in_memory().unwrap();
     store
-        .upsert_device(&DeviceUpsert {
-            ip: "192.168.1.201".to_string(),
-            port: 4370,
-            ..Default::default()
-        })
+        .upsert_device(
+            &DeviceUpsert {
+                ip: "192.168.1.201".to_string(),
+                port: 4370,
+                ..Default::default()
+            },
+            "admin",
+        )
         .unwrap();
     store
         .upsert_employees(
@@ -352,16 +492,20 @@ fn reports_overview_employees_monthly_and_search() {
                 ("1".to_string(), "An Nguyen".to_string()),
                 ("2".to_string(), "Binh Tran".to_string()),
             ],
+            "admin",
         )
         .unwrap();
     store
-        .insert_attendance(&[
-            record("1", "2026-12-01 07:59:00", 0),
-            record("1", "2026-12-01 17:30:00", 1),
-            record("1", "2026-12-23 08:01:00", 0),
-            record("2", "2026-12-23 08:05:00", 0),
-            record("2", "2026-11-30 08:05:00", 0),
-        ])
+        .insert_attendance(
+            &[
+                record("1", "2026-12-01 07:59:00", 0),
+                record("1", "2026-12-01 17:30:00", 1),
+                record("1", "2026-12-23 08:01:00", 0),
+                record("2", "2026-12-23 08:05:00", 0),
+                record("2", "2026-11-30 08:05:00", 0),
+            ],
+            "admin",
+        )
         .unwrap();
 
     let stats = store.overview_stats("2026-12-23", "2026-12").unwrap();
@@ -437,9 +581,11 @@ fn mutated_backup(tag: &str, bytes: &[u8], sql: &str) -> Vec<u8> {
 #[test]
 fn backup_restore_roundtrip_replaces_data() {
     let source = Store::open_in_memory().unwrap();
-    source.create_user("admin", "hash-a", Role::Admin).unwrap();
     source
-        .insert_attendance(&[record("1", "2026-12-23 08:01:00", 0)])
+        .create_user("admin", "hash-a", Role::Admin, "admin")
+        .unwrap();
+    source
+        .insert_attendance(&[record("1", "2026-12-23 08:01:00", 0)], "admin")
         .unwrap();
     source.audit("admin", "test_action", "").unwrap();
 
@@ -455,7 +601,9 @@ fn backup_restore_roundtrip_replaces_data() {
     remove_db_files(&path);
     {
         let target = Store::open(&path).unwrap();
-        target.create_user("other", "hash-o", Role::Viewer).unwrap();
+        target
+            .create_user("other", "hash-o", Role::Viewer, "admin")
+            .unwrap();
         let info = target.restore_bytes(&bytes).unwrap();
         assert_eq!(info.from_version, zk_store::migrations::latest_version());
         assert_eq!(target.user_count().unwrap(), 1);
@@ -469,7 +617,9 @@ fn backup_restore_roundtrip_replaces_data() {
         assert!(entries.iter().any(|entry| entry.action == "test_action"));
 
         // Mutate, then restore the same bytes again: mutation is gone.
-        target.create_user("extra", "hash-e", Role::Viewer).unwrap();
+        target
+            .create_user("extra", "hash-e", Role::Viewer, "admin")
+            .unwrap();
         assert_eq!(target.user_count().unwrap(), 2);
         target.restore_bytes(&bytes).unwrap();
         assert_eq!(target.user_count().unwrap(), 1);
@@ -488,7 +638,9 @@ fn backup_restore_roundtrip_replaces_data() {
 #[test]
 fn restore_rejects_invalid_bytes_and_keeps_data() {
     let store = Store::open_in_memory().unwrap();
-    store.create_user("admin", "hash-a", Role::Admin).unwrap();
+    store
+        .create_user("admin", "hash-a", Role::Admin, "admin")
+        .unwrap();
 
     // A healthy SQLite file that is not a zk-attendance backup.
     let foreign_path = temp_db_path("foreign");
@@ -528,7 +680,9 @@ fn restore_rejects_invalid_bytes_and_keeps_data() {
 #[test]
 fn restore_rejects_newer_schema_version() {
     let source = Store::open_in_memory().unwrap();
-    source.create_user("admin", "hash-a", Role::Admin).unwrap();
+    source
+        .create_user("admin", "hash-a", Role::Admin, "admin")
+        .unwrap();
     let bytes = source.backup_bytes().unwrap();
     let newer = mutated_backup(
         "newer",
@@ -540,7 +694,9 @@ fn restore_rejects_newer_schema_version() {
     );
 
     let target = Store::open_in_memory().unwrap();
-    target.create_user("keeper", "hash-k", Role::Admin).unwrap();
+    target
+        .create_user("keeper", "hash-k", Role::Admin, "admin")
+        .unwrap();
     let err = target.restore_bytes(&newer).unwrap_err();
     assert!(matches!(err, StoreError::Invalid(_)), "got: {err}");
     assert!(err.to_string().contains("unsupported"), "got: {err}");
@@ -551,9 +707,11 @@ fn restore_rejects_newer_schema_version() {
 #[test]
 fn restore_upgrades_older_schema() {
     let source = Store::open_in_memory().unwrap();
-    source.create_user("admin", "hash-a", Role::Admin).unwrap();
+    source
+        .create_user("admin", "hash-a", Role::Admin, "admin")
+        .unwrap();
     let bytes = source.backup_bytes().unwrap();
-    // Roll the backup back to schema v1 by undoing the v2 migration.
+    // Roll the backup back to schema v1 by undoing v2 + v3.
     let v1 = mutated_backup(
         "v1",
         &bytes,
@@ -561,6 +719,29 @@ fn restore_upgrades_older_schema() {
          ALTER TABLE devices DROP COLUMN status;
          ALTER TABLE devices DROP COLUMN last_sync_at;
          ALTER TABLE devices DROP COLUMN last_error;
+         ALTER TABLE users DROP COLUMN updated_at;
+         ALTER TABLE users DROP COLUMN created_by;
+         ALTER TABLE users DROP COLUMN updated_by;
+         ALTER TABLE sessions DROP COLUMN updated_at;
+         ALTER TABLE sessions DROP COLUMN created_by;
+         ALTER TABLE sessions DROP COLUMN updated_by;
+         ALTER TABLE api_keys DROP COLUMN updated_at;
+         ALTER TABLE api_keys DROP COLUMN created_by;
+         ALTER TABLE api_keys DROP COLUMN updated_by;
+         ALTER TABLE devices DROP COLUMN created_at;
+         ALTER TABLE devices DROP COLUMN updated_at;
+         ALTER TABLE devices DROP COLUMN created_by;
+         ALTER TABLE devices DROP COLUMN updated_by;
+         ALTER TABLE employees DROP COLUMN created_at;
+         ALTER TABLE employees DROP COLUMN created_by;
+         ALTER TABLE employees DROP COLUMN updated_by;
+         ALTER TABLE attendance_records DROP COLUMN updated_at;
+         ALTER TABLE attendance_records DROP COLUMN created_by;
+         ALTER TABLE attendance_records DROP COLUMN updated_by;
+         ALTER TABLE audit_log DROP COLUMN created_at;
+         ALTER TABLE audit_log DROP COLUMN updated_at;
+         ALTER TABLE audit_log DROP COLUMN created_by;
+         ALTER TABLE audit_log DROP COLUMN updated_by;
          PRAGMA user_version = 1;",
     );
 

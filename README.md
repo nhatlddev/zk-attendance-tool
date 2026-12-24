@@ -82,6 +82,8 @@ reporting, [CHANGELOG.md](CHANGELOG.md) for release notes, and
 - **UI** — 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark / System theme; scalable font 0.80–1.60; persistent settings.
 - **API Server + Dashboard** — `zk-api`: embedded React + Ant Design web dashboard at `/` (source in `web/`) (overview, devices, live trace, attendance explorer with monthly summaries, Excel/CSV export, employee directory, admin screens) plus username/password login (Argon2) with admin/viewer roles, API keys, SQLite or PostgreSQL persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
 
+Audit/system timestamps are stored in UTC; send `X-Timezone: Asia/Bangkok` to receive them in your timezone (punch times stay device-local).
+
 ## Architecture
 
 ```

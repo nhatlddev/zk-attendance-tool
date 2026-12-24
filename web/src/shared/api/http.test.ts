@@ -24,9 +24,11 @@ describe('http client', () => {
   it('attaches bearer token and API key headers', () => {
     setToken('tok');
     setApiKey('zk_key');
-    expect(authHeaders()).toEqual({ Authorization: 'Bearer tok', 'X-Api-Key': 'zk_key' });
+    expect(authHeaders()).toMatchObject({ Authorization: 'Bearer tok', 'X-Api-Key': 'zk_key' });
+    expect(authHeaders()['X-Timezone']).toBeTruthy();
     setToken('');
-    expect(authHeaders()).toEqual({ 'X-Api-Key': 'zk_key' });
+    expect(authHeaders()).toMatchObject({ 'X-Api-Key': 'zk_key' });
+    expect(authHeaders().Authorization).toBeUndefined();
   });
 
   it('returns parsed JSON on success and sends auth + content type', async () => {
