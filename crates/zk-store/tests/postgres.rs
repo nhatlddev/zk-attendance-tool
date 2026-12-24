@@ -138,7 +138,7 @@ fn postgres_migrations_idempotent_and_user_crud() {
                 .query_one("SELECT COUNT(*) FROM refinery_schema_history", &[])
                 .unwrap()
                 .get(0);
-            assert_eq!(count, 3);
+            assert_eq!(count, 4);
         }
 
         // Backup/restore are SQLite-only, with a typed error.

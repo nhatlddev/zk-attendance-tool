@@ -77,15 +77,22 @@ pub struct SyncService {
     gateway: Arc<dyn DeviceGateway>,
     store: Arc<Store>,
     interval_secs: u64,
+    user_id_width: usize,
     state: Mutex<HashMap<(String, u16), DeviceSyncState>>,
 }
 
 impl SyncService {
-    pub fn new(gateway: Arc<dyn DeviceGateway>, store: Arc<Store>, interval_secs: u64) -> Self {
+    pub fn new(
+        gateway: Arc<dyn DeviceGateway>,
+        store: Arc<Store>,
+        interval_secs: u64,
+        user_id_width: usize,
+    ) -> Self {
         Self {
             gateway,
             store,
             interval_secs,
+            user_id_width,
             state: Mutex::new(HashMap::new()),
         }
     }
@@ -256,7 +263,10 @@ impl SyncService {
             .map(|record| AttendanceInsert {
                 device_ip: ip.to_string(),
                 device_port: port,
-                user_id_on_device: record.user_id.clone(),
+                user_id_on_device: super::user_id::normalize_user_id(
+                    &record.user_id,
+                    self.user_id_width,
+                ),
                 timestamp: record.timestamp.clone(),
                 status: record.status,
                 punch: record.punch,

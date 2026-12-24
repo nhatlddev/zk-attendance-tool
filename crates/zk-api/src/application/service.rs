@@ -24,6 +24,7 @@ use super::dto::{
 use super::export;
 use super::live::{LiveHub, LiveStreamEvent};
 use super::sync::{SyncResponse, SyncService, SyncStatusResponse};
+use super::user_id::{normalize_user_id, DEFAULT_USER_ID_WIDTH};
 use super::webhook::{WebhookConfig, WebhookNotifier};
 use crate::error::ApiError;
 use crate::ports::DeviceGateway;
@@ -48,13 +49,25 @@ pub struct DeviceService {
     default_range: String,
     live: Arc<LiveHub>,
     sync: Arc<SyncService>,
+    user_id_width: usize,
 }
 
 /// Phase 2 runtime options (background sync + webhooks).
-#[derive(Default)]
 pub struct DeviceServiceOptions {
     pub sync_interval_secs: u64,
     pub webhook: Option<WebhookConfig>,
+    /// Zero-pad numeric employee codes to this width (0 = off).
+    pub user_id_width: usize,
+}
+
+impl Default for DeviceServiceOptions {
+    fn default() -> Self {
+        Self {
+            sync_interval_secs: 0,
+            webhook: None,
+            user_id_width: DEFAULT_USER_ID_WIDTH,
+        }
+    }
 }
 
 impl DeviceService {
@@ -78,11 +91,13 @@ impl DeviceService {
             Arc::clone(&gateway),
             Arc::clone(&store),
             webhook,
+            options.user_id_width,
         ));
         let sync = Arc::new(SyncService::new(
             Arc::clone(&gateway),
             Arc::clone(&store),
             options.sync_interval_secs,
+            options.user_id_width,
         ));
         Self {
             gateway,
@@ -90,6 +105,7 @@ impl DeviceService {
             default_range,
             live,
             sync,
+            user_id_width: options.user_id_width,
         }
     }
 
@@ -189,19 +205,22 @@ impl DeviceService {
                 return Err(err.into());
             }
         };
+        let users: Vec<(String, String)> = outcome
+            .users
+            .into_iter()
+            .map(|(user_id, name)| (normalize_user_id(&user_id, self.user_id_width), name))
+            .collect();
         self.store
             .upsert_device(&device_upsert(&outcome.device), actor)?;
-        self.store
-            .upsert_employees(&ip, port, &outcome.users, actor)?;
+        self.store.upsert_employees(&ip, port, &users, actor)?;
         self.audit(
             actor,
             "probe",
-            &format!("{ip}:{port} ({} users)", outcome.users.len()),
+            &format!("{ip}:{port} ({} users)", users.len()),
         );
         Ok(ProbeResponse {
             device: outcome.device,
-            users: outcome
-                .users
+            users: users
                 .into_iter()
                 .map(|(user_id, name)| DeviceUserDto { user_id, name })
                 .collect(),
@@ -277,7 +296,7 @@ impl DeviceService {
             }
         }
 
-        let outcome = match self.gateway.attendance(&ip, port) {
+        let mut outcome = match self.gateway.attendance(&ip, port) {
             Ok(outcome) => outcome,
             Err(err) => {
                 let _ = self.store.set_device_status(
@@ -297,6 +316,9 @@ impl DeviceService {
             "attendance download ok",
             actor,
         );
+        for record in &mut outcome.records {
+            record.user_id = normalize_user_id(&record.user_id, self.user_id_width);
+        }
         let inserts: Vec<AttendanceInsert> = outcome
             .records
             .iter()
@@ -376,7 +398,16 @@ impl DeviceService {
             )));
         }
         let offset = parse_page_value(offset, "offset", 0)?;
-        let filter = attendance_filter(from, to, ip, user_id, search, limit, offset)?;
+        let filter = attendance_filter(
+            from,
+            to,
+            ip,
+            user_id,
+            search,
+            limit,
+            offset,
+            self.user_id_width,
+        )?;
         let (records, total) = self.store.list_attendance(&filter)?;
         Ok(StoredAttendanceResponse {
             total,
@@ -423,8 +454,13 @@ impl DeviceService {
             )));
         }
         let offset = parse_page_value(offset, "offset", 0)?;
-        let search = search.map(str::trim).filter(|text| !text.is_empty());
-        let (employees, total) = self.store.search_employees(search, limit, offset)?;
+        let search = search
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| normalize_user_id(text, self.user_id_width));
+        let (employees, total) = self
+            .store
+            .search_employees(search.as_deref(), limit, offset)?;
         Ok(EmployeesResponse {
             total,
             count: employees.len(),
@@ -463,7 +499,16 @@ impl DeviceService {
         user_id: Option<&str>,
         search: Option<&str>,
     ) -> Result<Vec<u8>, ApiError> {
-        let filter = attendance_filter(from, to, ip, user_id, search, MAX_EXPORT_ROWS as u32, 0)?;
+        let filter = attendance_filter(
+            from,
+            to,
+            ip,
+            user_id,
+            search,
+            MAX_EXPORT_ROWS as u32,
+            0,
+            self.user_id_width,
+        )?;
         let (records, total) = self.store.list_attendance(&filter)?;
         if total > MAX_EXPORT_ROWS {
             return Err(ApiError::bad_request(format!(
@@ -544,6 +589,7 @@ fn attendance_filter(
     search: Option<&str>,
     limit: u32,
     offset: u32,
+    user_id_width: usize,
 ) -> Result<AttendanceFilter, ApiError> {
     let from = from.map(|raw| normalize_bound(raw, false)).transpose()?;
     let to = to.map(|raw| normalize_bound(raw, true)).transpose()?;
@@ -556,14 +602,15 @@ fn attendance_filter(
         from,
         to,
         device_ip: ip.map(parse_ip).transpose()?,
+        // Normalize so `734` and `00000734` both match stored codes.
         user_id_on_device: user_id
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .map(str::to_string),
+            .map(|text| normalize_user_id(text, user_id_width)),
         search: search
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .map(str::to_string),
+            .map(|text| normalize_user_id(text, user_id_width)),
         limit,
         offset,
     })

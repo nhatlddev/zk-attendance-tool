@@ -11,6 +11,7 @@
 //! | `ZK_CONFIG_PATH`      | `./zk-attendance.toml` | Setup-wizard config file (database choice). |
 //! | `ZK_ADMIN_USERNAME`   | *(unset)*            | First-run admin bootstrap (with password).    |
 //! | `ZK_ADMIN_PASSWORD`   | *(unset)*            | First-run admin bootstrap (with username).    |
+//! | `ZK_USER_ID_WIDTH`    | `8`                  | Zero-pad numeric employee codes to this width (0 = off). |
 //!
 //! Database choice precedence: `ZK_DATABASE_URL` / `ZK_DB_PATH`
 //! (environment, for Docker/headless) > the config file written by
@@ -135,6 +136,11 @@ pub struct ApiConfig {
     pub sync_interval_secs: u64,
     /// Punch webhook target (`ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET`).
     pub webhook: Option<WebhookConfig>,
+    /// Zero-pad all-digit employee codes to this width
+    /// (`ZK_USER_ID_WIDTH`, default 8, 0 disables). Some firmware
+    /// reports attendance user ids numerically, dropping leading
+    /// zeros (`00000734` arrives as `734`).
+    pub user_id_width: usize,
     /// See `admin_username`.
     pub admin_password: Option<String>,
 }
@@ -223,6 +229,21 @@ impl ApiConfig {
             (None, None) => None,
         };
 
+        let user_id_width = match get("ZK_USER_ID_WIDTH") {
+            Some(raw) if !raw.trim().is_empty() => {
+                let width: usize = raw.trim().parse().map_err(|_| {
+                    ApiError::Config("ZK_USER_ID_WIDTH must be a number 0..=32".into())
+                })?;
+                if width > crate::application::user_id::MAX_USER_ID_WIDTH {
+                    return Err(ApiError::Config(
+                        "ZK_USER_ID_WIDTH must be a number 0..=32".into(),
+                    ));
+                }
+                width
+            }
+            _ => crate::application::user_id::DEFAULT_USER_ID_WIDTH,
+        };
+
         Ok(Self {
             bind,
             token,
@@ -234,6 +255,7 @@ impl ApiConfig {
             admin_password,
             sync_interval_secs,
             webhook,
+            user_id_width,
         })
     }
 

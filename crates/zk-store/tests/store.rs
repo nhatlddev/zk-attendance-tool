@@ -386,7 +386,7 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
     }
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
         let user = store.user_by_username("admin").unwrap().unwrap();
         assert_eq!(user.modified_at, user.created_at);
         assert_eq!(user.created_by, "system");
@@ -401,7 +401,7 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
         // Idempotent: reopening does not re-apply.
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
     }
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(path.with_extension("db-wal"));
@@ -540,6 +540,12 @@ fn reports_overview_employees_monthly_and_search() {
     assert_eq!(an.days_present, 2);
     assert_eq!(an.first_punch, "2026-12-01 07:59:00");
     assert_eq!(an.last_punch, "2026-12-23 08:01:00");
+    assert_eq!(an.days.len(), 2);
+    assert_eq!(an.days[0].date, "2026-12-01");
+    assert_eq!(an.days[0].first_punch, "2026-12-01 07:59:00");
+    assert_eq!(an.days[0].last_punch, "2026-12-01 17:30:00");
+    assert_eq!(an.days[0].punch_count, 2);
+    assert_eq!(an.days[1].first_punch, an.days[1].last_punch);
 
     // Attendance search matches employee name and on-device id.
     let (_, total) = store
@@ -791,14 +797,15 @@ fn refinery_history_recorded_and_pre_refinery_v3_baselined() {
         store
             .create_user("admin", "hash", Role::Admin, "admin")
             .unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
     }
     let rows = history(&path);
     assert_eq!(
         rows.iter().map(|row| row.0).collect::<Vec<_>>(),
-        vec![1, 2, 3]
+        vec![1, 2, 3, 4]
     );
     assert_eq!(rows[2].1, "audit_columns");
+    assert_eq!(rows[3].1, "pad_user_ids");
     assert!(rows.iter().all(|row| !row.2.is_empty()));
     // Simulate a pre-refinery v3 database (legacy marker only):
     // reopening must baseline the history without re-running SQL
@@ -810,7 +817,7 @@ fn refinery_history_recorded_and_pre_refinery_v3_baselined() {
     }
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
         assert_eq!(store.user_count().unwrap(), 1);
         assert!(store.user_by_username("admin").unwrap().is_some());
     }
@@ -824,7 +831,7 @@ fn refinery_checksum_tamper_is_rejected() {
     remove_db_files(&path);
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
     }
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -840,4 +847,113 @@ fn refinery_checksum_tamper_is_rejected() {
         "tampered checksum must fail migration verification: {err}"
     );
     remove_db_files(&path);
+}
+
+#[test]
+fn migration_v4_pads_user_ids_and_dedupes() {
+    let path = temp_db_path("pad-v4");
+    remove_db_files(&path);
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 4);
+    }
+    // Roll back to a v3-shaped database holding both code forms:
+    // drop refinery history, mark legacy version 3, insert raw rows.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE refinery_schema_history;
+             PRAGMA user_version = 3;
+             INSERT INTO devices (ip, port, name, first_seen, last_seen,
+                                  created_at, created_by, modified_at, modified_by)
+               VALUES ('172.16.18.11', 4370, '', '2026-12-17T00:00:00Z',
+                       '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z', 'system',
+                       '2026-12-17T00:00:00Z', 'system');
+             INSERT INTO employees (device_ip, device_port, user_id_on_device, name, privilege,
+                                    created_at, created_by, modified_at, modified_by) VALUES
+               ('172.16.18.11', 4370, '734', '', 0,
+                '2026-12-17T00:00:00Z', 'system', '2026-12-17T00:00:00Z', 'system'),
+               ('172.16.18.11', 4370, '00000734', 'Scott', 0,
+                '2026-12-17T00:00:00Z', 'system', '2026-12-17T01:00:00Z', 'system'),
+               ('172.16.18.11', 4370, 'NV12', 'Alphanumeric', 0,
+                '2026-12-17T00:00:00Z', 'system', '2026-12-17T00:00:00Z', 'system');
+             INSERT INTO attendance_records
+               (device_ip, device_port, user_id_on_device, timestamp, status, punch, source,
+                created_at, created_by, modified_at, modified_by) VALUES
+               ('172.16.18.11', 4370, '734', '2026-12-17 13:04:14', 4, 0, 'history',
+                '2026-12-17T06:00:00Z', 'system', '2026-12-17T06:00:00Z', 'system'),
+               ('172.16.18.11', 4370, '00000734', '2026-12-17 13:04:14', 4, 0, 'history',
+                '2026-12-17T07:00:00Z', 'system', '2026-12-17T07:00:00Z', 'system'),
+               ('172.16.18.11', 4370, '310', '2026-12-17 13:31:26', 4, 0, 'history',
+                '2026-12-17T06:00:00Z', 'system', '2026-12-17T06:00:00Z', 'system');",
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 4);
+    let (employees, total) = store.search_employees(None, 10, 0).unwrap();
+    assert_eq!(total, 2, "734/00000734 must merge, NV12 untouched");
+    let scott = employees
+        .iter()
+        .find(|e| e.user_id_on_device == "00000734")
+        .unwrap();
+    assert_eq!(scott.name, "Scott");
+    let (records, total) = store
+        .list_attendance(&AttendanceFilter {
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(total, 2, "duplicate punch must dedupe");
+    assert!(records.iter().any(|r| r.user_id_on_device == "00000734"));
+    assert!(records.iter().any(|r| r.user_id_on_device == "00000310"));
+    remove_db_files(&path);
+}
+
+#[test]
+fn monthly_merges_devices_and_reports_daily_first_last() {
+    let store = Store::open_in_memory().unwrap();
+    let mut other_device = record("00000734", "2026-12-17 17:45:00", 1);
+    other_device.device_ip = "172.16.18.12".to_string();
+    store
+        .insert_attendance(
+            &[
+                record("00000734", "2026-12-17 07:58:00", 0),
+                record("00000734", "2026-12-17 12:01:00", 1),
+                other_device,
+                record("00000734", "2026-12-18 08:02:00", 0),
+                record("00000999", "2026-12-17 09:00:00", 0),
+            ],
+            "admin",
+        )
+        .unwrap();
+    store
+        .upsert_employees(
+            "172.16.18.12",
+            4370,
+            &[("00000734".to_string(), "Scott".to_string())],
+            "admin",
+        )
+        .unwrap();
+    let rows = store
+        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59")
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    let scott = rows
+        .iter()
+        .find(|row| row.user_id_on_device == "00000734")
+        .unwrap();
+    assert_eq!(scott.user_name.as_deref(), Some("Scott"));
+    assert_eq!(scott.days_present, 2);
+    assert_eq!(scott.punch_count, 4);
+    assert_eq!(scott.days[0].date, "2026-12-17");
+    assert_eq!(scott.days[0].first_punch, "2026-12-17 07:58:00");
+    assert_eq!(scott.days[0].last_punch, "2026-12-17 17:45:00");
+    assert_eq!(scott.days[0].punch_count, 3);
+    assert_eq!(scott.days[1].first_punch, scott.days[1].last_punch);
+    let unknown = rows
+        .iter()
+        .find(|row| row.user_id_on_device == "00000999")
+        .unwrap();
+    assert_eq!(unknown.user_name, None);
 }

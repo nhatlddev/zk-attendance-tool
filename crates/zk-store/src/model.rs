@@ -265,18 +265,74 @@ pub struct OverviewStats {
     pub punches_this_month: i64,
 }
 
-/// One row of the monthly summary: punches of one employee (on one
-/// device) aggregated over one calendar month.
+/// One day of an employee's monthly summary: earliest punch
+/// (check-in), latest punch (check-out) and punch count that day.
+/// A single punch makes `first_punch == last_punch`. Dates are
+/// device-clock dates; a punch after midnight belongs to the new
+/// date, exactly as the device recorded it.
+#[derive(Debug, Clone, Serialize)]
+pub struct MonthlyDayRow {
+    pub date: String,
+    pub first_punch: String,
+    pub last_punch: String,
+    pub punch_count: i64,
+}
+
+/// One row of the monthly summary: one employee across ALL devices
+/// (punches on different terminals merge), with per-day detail.
 #[derive(Debug, Clone, Serialize)]
 pub struct MonthlySummaryRow {
-    pub device_ip: String,
-    pub device_port: u16,
     pub user_id_on_device: String,
     pub user_name: Option<String>,
     pub punch_count: i64,
     pub days_present: i64,
     pub first_punch: String,
     pub last_punch: String,
+    pub days: Vec<MonthlyDayRow>,
+}
+
+/// Assemble monthly rows from per-day aggregates ordered by
+/// (user_id, date). Shared by both backends so semantics cannot drift.
+pub fn assemble_monthly(
+    daily: Vec<(String, Option<String>, MonthlyDayRow)>,
+) -> Vec<MonthlySummaryRow> {
+    let mut rows: Vec<MonthlySummaryRow> = Vec::new();
+    for (user_id, user_name, day) in daily {
+        match rows.last_mut() {
+            Some(row) if row.user_id_on_device == user_id => {
+                if row.user_name.is_none() {
+                    row.user_name = user_name;
+                }
+                row.punch_count += day.punch_count;
+                row.days_present += 1;
+                if day.first_punch < row.first_punch {
+                    row.first_punch = day.first_punch.clone();
+                }
+                if day.last_punch > row.last_punch {
+                    row.last_punch = day.last_punch.clone();
+                }
+                row.days.push(day);
+            }
+            _ => rows.push(MonthlySummaryRow {
+                user_id_on_device: user_id,
+                user_name,
+                punch_count: day.punch_count,
+                days_present: 1,
+                first_punch: day.first_punch.clone(),
+                last_punch: day.last_punch.clone(),
+                days: vec![day],
+            }),
+        }
+    }
+    rows.sort_by(|a, b| {
+        a.user_name
+            .as_deref()
+            .unwrap_or("")
+            .to_lowercase()
+            .cmp(&b.user_name.as_deref().unwrap_or("").to_lowercase())
+            .then_with(|| a.user_id_on_device.cmp(&b.user_id_on_device))
+    });
+    rows
 }
 
 /// Which database engine backs a [`crate::Store`]. Chosen at first-run

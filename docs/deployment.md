@@ -61,6 +61,7 @@ Pick one:
 | `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
 | `ZK_API_DOCS` | `on` | `/docs` + `/openapi.json`; set `off` to disable in production if you like. |
 | `ZK_SYNC_INTERVAL_SECS` | *(unset/off)* | Scheduled background sync of known devices. |
+| `ZK_USER_ID_WIDTH` | `8` | Zero-pad numeric employee codes to this width; `0` disables. |
 | `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Signed punch webhooks (HMAC-SHA256). |
 
 ### Choosing the database: SQLite or PostgreSQL

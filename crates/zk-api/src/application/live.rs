@@ -40,6 +40,7 @@ pub struct LiveHub {
     gateway: Arc<dyn DeviceGateway>,
     store: Arc<Store>,
     webhook: WebhookNotifier,
+    user_id_width: usize,
     channels: ChannelMap,
 }
 
@@ -48,11 +49,13 @@ impl LiveHub {
         gateway: Arc<dyn DeviceGateway>,
         store: Arc<Store>,
         webhook: WebhookNotifier,
+        user_id_width: usize,
     ) -> Self {
         Self {
             gateway,
             store,
             webhook,
+            user_id_width,
             channels: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -85,6 +88,7 @@ impl LiveHub {
         let gateway = Arc::clone(&self.gateway);
         let store = Arc::clone(&self.store);
         let webhook = self.webhook.clone();
+        let user_id_width = self.user_id_width;
         let hub_channels = Arc::clone(&self.channels);
         let actor = actor.to_string();
         tokio::task::spawn_blocking(move || {
@@ -92,7 +96,16 @@ impl LiveHub {
             if let Err(err) = store.audit(&actor, "live_start", &format!("{}:{}", key.0, key.1)) {
                 eprintln!("zk-api: audit log write failed (live_start): {err}");
             }
-            pump(gateway, store, webhook, hub_channels, sender, key, actor);
+            pump(
+                gateway,
+                store,
+                webhook,
+                user_id_width,
+                hub_channels,
+                sender,
+                key,
+                actor,
+            );
         });
         receiver
     }
@@ -121,6 +134,7 @@ fn pump(
     gateway: Arc<dyn DeviceGateway>,
     store: Arc<Store>,
     webhook: WebhookNotifier,
+    user_id_width: usize,
     channels: ChannelMap,
     sender: broadcast::Sender<LiveStreamEvent>,
     key: (String, u16),
@@ -164,7 +178,8 @@ fn pump(
                     break;
                 }
             }
-            Some(LiveEvent::Punch(record)) => {
+            Some(LiveEvent::Punch(mut record)) => {
+                record.user_id = super::user_id::normalize_user_id(&record.user_id, user_id_width);
                 let inserted = store
                     .insert_attendance(
                         &[AttendanceInsert {
