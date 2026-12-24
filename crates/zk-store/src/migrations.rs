@@ -185,7 +185,7 @@ pub fn postgres_schema_version(client: &mut PgClient) -> StoreResult<i64> {
     let history: Option<i64> = client
         .query_one(
             "SELECT CASE WHEN to_regclass('refinery_schema_history') IS NULL \
-             THEN NULL ELSE (SELECT COALESCE(MAX(version), 0) \
+             THEN NULL ELSE (SELECT COALESCE(MAX(version), 0)::bigint \
              FROM refinery_schema_history) END",
             &[],
         )?
