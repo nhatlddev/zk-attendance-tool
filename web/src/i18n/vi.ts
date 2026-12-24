@@ -280,7 +280,7 @@ export default {
     "live_running": "Đang trace…",
     "live_log": "Sự kiện realtime",
     "cfg_sync": "Chu kỳ đồng bộ nền (giây); <code>0</code> = tắt (mặc định). Mỗi lần sync lưu 7 ngày gần nhất cho mỗi máy đã biết.",
-    "cfg_user_id_width": "Bề rộng mã nhân viên số: tự thêm số 0 ở đầu cho đủ (734 → 00000734). <code>0</code> = tắt.",
+    "cfg_user_id_width": "Bề rộng mã nhân viên số: mã thiếu 1–2 số được thêm số 0 ở đầu cho đủ (123456 → 00123456); mã ngắn hơn nhiều giữ nguyên để lộ lỗi. <code>0</code> = tắt.",
     "cfg_webhook": "Webhook punch tùy chọn: mỗi punch live mới được POST dạng JSON; có secret thì request kèm <code>X-Zk-Signature: sha256=&lt;HMAC&gt;</code>.",
     "nav_auth": "Xác thực",
     "nav_config": "Cấu hình",

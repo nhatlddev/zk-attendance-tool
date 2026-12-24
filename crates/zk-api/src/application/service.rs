@@ -602,7 +602,7 @@ fn attendance_filter(
         from,
         to,
         device_ip: ip.map(parse_ip).transpose()?,
-        // Normalize so `734` and `00000734` both match stored codes.
+        // Normalize so `123456` and `00123456` both match stored codes.
         user_id_on_device: user_id
             .map(str::trim)
             .filter(|text| !text.is_empty())

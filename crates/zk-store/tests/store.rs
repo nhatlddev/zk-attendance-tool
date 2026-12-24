@@ -871,20 +871,24 @@ fn migration_v4_pads_user_ids_and_dedupes() {
                        '2026-12-17T00:00:00Z', 'system');
              INSERT INTO employees (device_ip, device_port, user_id_on_device, name, privilege,
                                     created_at, created_by, modified_at, modified_by) VALUES
-               ('172.16.18.11', 4370, '734', '', 0,
+               ('172.16.18.11', 4370, '123456', '', 0,
                 '2026-12-17T00:00:00Z', 'system', '2026-12-17T00:00:00Z', 'system'),
-               ('172.16.18.11', 4370, '00000734', 'Scott', 0,
+               ('172.16.18.11', 4370, '00123456', 'Scott', 0,
                 '2026-12-17T00:00:00Z', 'system', '2026-12-17T01:00:00Z', 'system'),
+               ('172.16.18.11', 4370, '734', 'Anomaly', 0,
+                '2026-12-17T00:00:00Z', 'system', '2026-12-17T00:00:00Z', 'system'),
                ('172.16.18.11', 4370, 'NV12', 'Alphanumeric', 0,
                 '2026-12-17T00:00:00Z', 'system', '2026-12-17T00:00:00Z', 'system');
              INSERT INTO attendance_records
                (device_ip, device_port, user_id_on_device, timestamp, status, punch, source,
                 created_at, created_by, modified_at, modified_by) VALUES
-               ('172.16.18.11', 4370, '734', '2026-12-17 13:04:14', 4, 0, 'history',
+               ('172.16.18.11', 4370, '123456', '2026-12-17 13:04:14', 4, 0, 'history',
                 '2026-12-17T06:00:00Z', 'system', '2026-12-17T06:00:00Z', 'system'),
-               ('172.16.18.11', 4370, '00000734', '2026-12-17 13:04:14', 4, 0, 'history',
+               ('172.16.18.11', 4370, '00123456', '2026-12-17 13:04:14', 4, 0, 'history',
                 '2026-12-17T07:00:00Z', 'system', '2026-12-17T07:00:00Z', 'system'),
                ('172.16.18.11', 4370, '310', '2026-12-17 13:31:26', 4, 0, 'history',
+                '2026-12-17T06:00:00Z', 'system', '2026-12-17T06:00:00Z', 'system'),
+               ('172.16.18.11', 4370, '1234567', '2026-12-17 13:40:00', 4, 0, 'history',
                 '2026-12-17T06:00:00Z', 'system', '2026-12-17T06:00:00Z', 'system');",
         )
         .unwrap();
@@ -892,21 +896,26 @@ fn migration_v4_pads_user_ids_and_dedupes() {
     let store = Store::open(&path).unwrap();
     assert_eq!(store.schema_version().unwrap(), 4);
     let (employees, total) = store.search_employees(None, 10, 0).unwrap();
-    assert_eq!(total, 2, "734/00000734 must merge, NV12 untouched");
+    assert_eq!(
+        total, 3,
+        "123456/00123456 must merge, 734 anomaly + NV12 untouched"
+    );
     let scott = employees
         .iter()
-        .find(|e| e.user_id_on_device == "00000734")
+        .find(|e| e.user_id_on_device == "00123456")
         .unwrap();
     assert_eq!(scott.name, "Scott");
+    assert!(employees.iter().any(|e| e.user_id_on_device == "734"));
     let (records, total) = store
         .list_attendance(&AttendanceFilter {
             limit: 10,
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(total, 2, "duplicate punch must dedupe");
-    assert!(records.iter().any(|r| r.user_id_on_device == "00000734"));
-    assert!(records.iter().any(|r| r.user_id_on_device == "00000310"));
+    assert_eq!(total, 3, "duplicate punch must dedupe");
+    assert!(records.iter().any(|r| r.user_id_on_device == "00123456"));
+    assert!(records.iter().any(|r| r.user_id_on_device == "01234567"));
+    assert!(records.iter().any(|r| r.user_id_on_device == "310"));
     remove_db_files(&path);
 }
 

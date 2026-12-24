@@ -280,7 +280,7 @@ export default {
     "live_running": "跟踪中…",
     "live_log": "实时事件",
     "cfg_sync": "后台同步间隔（秒）；<code>0</code> = 关闭（默认）。每次同步保存每台已知设备最近 7 天的数据。",
-    "cfg_user_id_width": "数字员工编号宽度：补零对齐（734 → 00000734）。<code>0</code> = 关闭。",
+    "cfg_user_id_width": "数字员工编号宽度：少 1–2 位的编号补零对齐（123456 → 00123456）；短得多的编号保持不变，以便暴露异常。<code>0</code> = 关闭。",
     "cfg_webhook": "可选的打卡 webhook：每个新的实时打卡以 JSON POST 发送；设置 secret 后请求带 <code>X-Zk-Signature: sha256=&lt;HMAC&gt;</code>。",
     "nav_auth": "身份验证",
     "nav_config": "配置",

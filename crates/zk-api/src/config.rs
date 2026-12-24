@@ -11,7 +11,7 @@
 //! | `ZK_CONFIG_PATH`      | `./zk-attendance.toml` | Setup-wizard config file (database choice). |
 //! | `ZK_ADMIN_USERNAME`   | *(unset)*            | First-run admin bootstrap (with password).    |
 //! | `ZK_ADMIN_PASSWORD`   | *(unset)*            | First-run admin bootstrap (with username).    |
-//! | `ZK_USER_ID_WIDTH`    | `8`                  | Zero-pad numeric employee codes to this width (0 = off). |
+//! | `ZK_USER_ID_WIDTH`    | `8`                  | Zero-pad numeric codes 1-2 digits short of this width (0 = off). |
 //!
 //! Database choice precedence: `ZK_DATABASE_URL` / `ZK_DB_PATH`
 //! (environment, for Docker/headless) > the config file written by
@@ -136,10 +136,12 @@ pub struct ApiConfig {
     pub sync_interval_secs: u64,
     /// Punch webhook target (`ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET`).
     pub webhook: Option<WebhookConfig>,
-    /// Zero-pad all-digit employee codes to this width
-    /// (`ZK_USER_ID_WIDTH`, default 8, 0 disables). Some firmware
-    /// reports attendance user ids numerically, dropping leading
-    /// zeros (`00000734` arrives as `734`).
+    /// Zero-pad all-digit employee codes that are 1-2 digits short
+    /// of this width (`ZK_USER_ID_WIDTH`, default 8, 0 disables).
+    /// Some firmware reports attendance user ids numerically,
+    /// dropping leading zeros (`00123456` arrives as `123456`).
+    /// Much shorter codes stay unchanged so anomalies remain
+    /// visible instead of becoming fake employees.
     pub user_id_width: usize,
     /// See `admin_username`.
     pub admin_password: Option<String>,

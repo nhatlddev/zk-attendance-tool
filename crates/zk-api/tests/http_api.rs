@@ -285,7 +285,7 @@ async fn probe_returns_device_and_users() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.json()["device"]["ip"], "192.168.1.201");
     assert_eq!(response.json()["device"]["port"], 4370);
-    assert_eq!(response.json()["users"][0]["user_id"], "00000001");
+    assert_eq!(response.json()["users"][0]["user_id"], "1");
     assert_eq!(response.json()["users"][0]["name"], "An");
 }
 
@@ -1254,7 +1254,7 @@ async fn stored_attendance_search_matches_name_and_id() {
     for (query, expected) in [
         ("search=An", 3),
         ("search=1", 3),
-        ("search=00000001", 3),
+        ("search=1", 3),
         ("user_id=1", 3),
         ("search=zzz", 0),
     ] {
@@ -1288,7 +1288,7 @@ async fn monthly_report_aggregates_punches() {
     assert_eq!(row["days_present"], 3);
     assert_eq!(row["first_punch"], "2026-12-01 07:59:00");
     assert_eq!(row["last_punch"], "2026-12-23 17:30:00");
-    assert_eq!(row["user_id_on_device"], "00000001");
+    assert_eq!(row["user_id_on_device"], "1");
     let days = row["days"].as_array().unwrap();
     assert_eq!(days.len(), 3);
     assert_eq!(days[0]["date"], "2026-12-01");
@@ -1334,7 +1334,7 @@ async fn export_csv_and_xlsx_with_filters_and_audit() {
     assert!(csv.body.starts_with(b"\xEF\xBB\xBF"), "CSV must carry BOM");
     let text = csv.text();
     assert!(text.contains("timestamp,device_ip,device_port,user_id,user_name"));
-    assert!(text.contains("2026-12-23 17:30:00,192.168.1.201,4370,00000001,An"));
+    assert!(text.contains("2026-12-23 17:30:00,192.168.1.201,4370,1,An"));
     assert_eq!(text.matches("192.168.1.201").count(), 3);
 
     let filtered = app

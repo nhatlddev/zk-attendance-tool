@@ -280,7 +280,7 @@ export default {
     "live_running": "追蹤中…",
     "live_log": "即時事件",
     "cfg_sync": "背景同步間隔（秒）；<code>0</code> = 關閉（預設）。每次同步儲存每台已知裝置最近 7 天的資料。",
-    "cfg_user_id_width": "數字員工編號寬度：補零對齊（734 → 00000734）。<code>0</code> = 關閉。",
+    "cfg_user_id_width": "數字員工編號寬度：少 1–2 位的編號補零對齊（123456 → 00123456）；短得多的編號保持不變，以便暴露異常。<code>0</code> = 關閉。",
     "cfg_webhook": "可選的打卡 webhook：每個新的即時打卡以 JSON POST 傳送；設定 secret 後請求帶 <code>X-Zk-Signature: sha256=&lt;HMAC&gt;</code>。",
     "nav_auth": "身分驗證",
     "nav_config": "設定",
