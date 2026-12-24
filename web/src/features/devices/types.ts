@@ -35,7 +35,10 @@ export interface SyncResult {
   ip: string;
   port: number;
   ok: boolean;
+  mode: 'sync' | 'backfill';
+  window_days: number | null;
   downloaded: number;
   stored: number;
+  duration_ms: number;
   error: string | null;
 }

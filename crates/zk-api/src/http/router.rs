@@ -83,6 +83,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/audit-log", any(handlers::audit_log))
         .route("/api/v1/live", any(handlers::live))
         .route("/api/v1/devices/sync", any(handlers::sync_devices))
+        .route("/api/v1/devices/backfill", any(handlers::backfill_device))
         .route("/api/v1/devices/sync/status", any(handlers::sync_status))
         .route(
             "/api/v1/stored/devices/{ip}/status-history",

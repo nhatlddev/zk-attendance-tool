@@ -3,6 +3,7 @@ import { App, Button, Card, Input, Space, Table, Tooltip } from 'antd';
 import {
   ApiOutlined,
   DesktopOutlined,
+  DownloadOutlined,
   InfoCircleOutlined,
   RadarChartOutlined,
   ReloadOutlined,
@@ -16,13 +17,13 @@ import TimestampText from '../../shared/components/TimestampText';
 import { useTablePagination } from '../../shared/lib/pagination';
 import { useAuth } from '../auth/AuthContext';
 import DeviceDetailsDrawer from './components/DeviceDetailsDrawer';
-import { useDevices, useProbeDevice, useScanDevices, useSyncDevices } from './hooks';
+import { useBackfillDevice, useDevices, useProbeDevice, useScanDevices, useSyncDevices } from './hooks';
 import type { StoredDevice } from './types';
 
 export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }) {
   const { t } = useI18n();
   const { me } = useAuth();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const admin = me?.role === 'admin';
 
   // Local UI state only; server data comes from React Query hooks.
@@ -34,7 +35,8 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
   const scan = useScanDevices();
   const probe = useProbeDevice();
   const sync = useSyncDevices();
-  const busy = scan.isPending || probe.isPending || sync.isPending;
+  const backfill = useBackfillDevice();
+  const busy = scan.isPending || probe.isPending || sync.isPending || backfill.isPending;
 
   const notify = async (run: () => Promise<string>) => {
     try {
@@ -53,6 +55,26 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
         stored: results.reduce((sum, r) => sum + r.stored, 0),
       });
     });
+
+  const confirmBackfill = (device: StoredDevice) => {
+    modal.confirm({
+      title: t('backfillTitle', { device: `${device.ip}:${device.port}` }),
+      content: t('backfillConfirm', {
+        records: (device.records_count ?? 0).toLocaleString(),
+      }),
+      okText: t('backfill'),
+      cancelText: t('cancel'),
+      onOk: () =>
+        notify(async () => {
+          const result = await backfill.mutateAsync({ ip: device.ip, port: device.port });
+          if (!result.ok) throw new Error(result.error ?? t('done'));
+          return t('backfillResult', {
+            downloaded: result.downloaded,
+            stored: result.stored,
+          });
+        }),
+    });
+  };
 
   return (
     <>
@@ -111,6 +133,22 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
                       <Tooltip title={t('probeHint')}>
                         <Button size="small" icon={<ApiOutlined />} onClick={() => void notify(async () => { await probe.mutateAsync(r); return t('done'); })}>
                           {t('probe')}
+                        </Button>
+                      </Tooltip>
+                    )}
+                    {admin && (
+                      <Tooltip title={t('backfillHint')}>
+                        <Button
+                          size="small"
+                          icon={<DownloadOutlined />}
+                          loading={
+                            backfill.isPending &&
+                            backfill.variables?.ip === r.ip &&
+                            backfill.variables?.port === r.port
+                          }
+                          onClick={() => confirmBackfill(r)}
+                        >
+                          {t('backfill')}
                         </Button>
                       </Tooltip>
                     )}

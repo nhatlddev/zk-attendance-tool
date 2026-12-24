@@ -100,6 +100,7 @@ pub fn run(config: ApiConfig) -> Result<(), ApiError> {
         config.default_range.clone(),
         application::service::DeviceServiceOptions {
             sync_interval_secs: config.sync_interval_secs,
+            sync_days: config.sync_days,
             webhook: config.webhook.clone(),
             user_id_width: config.user_id_width,
         },

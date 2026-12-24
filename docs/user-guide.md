@@ -43,10 +43,15 @@ không".
 - **Kiểm tra một máy (Probe):** nhập IP một máy để xem thông tin
   (tên, serial, firmware, số người dùng/bản ghi) và đồng bộ danh
   sách nhân viên trên máy.
-- **Đồng bộ (Sync):** tải lịch sử chấm công 7 ngày gần nhất từ một
-  máy hoặc tất cả máy đã biết. Dữ liệu được khử trùng lặp, bấm sync
-  nhiều lần không sao. Quản trị viên có thể bật đồng bộ tự động
-  theo chu kỳ (`ZK_SYNC_INTERVAL_SECS`, xem deployment guide).
+- **Đồng bộ (Sync):** tải lịch sử chấm công `ZK_SYNC_DAYS` ngày gần
+  nhất (mặc định 7) từ một máy hoặc tất cả máy đã biết. Dữ liệu được
+  khử trùng lặp, bấm sync nhiều lần không sao. Quản trị viên có thể
+  bật đồng bộ tự động theo chu kỳ (`ZK_SYNC_INTERVAL_SECS`, xem
+  deployment guide).
+- **Tải toàn bộ lịch sử:** nút trên từng máy tải mọi bản ghi chấm
+  công trên máy về hệ thống, không giới hạn số ngày — dùng khi cần
+  tra cứu tháng trước. Máy nhiều bản ghi (khoảng 150.000) có thể mất
+  vài phút; bản ghi đã có tự bỏ qua.
 - Mỗi máy hiện trạng thái online/offline, lần sync gần nhất và lỗi
   gần nhất (nếu có). Chỉ admin mới scan/probe/sync được.
 
@@ -123,10 +128,15 @@ quick "is everything running?" check.
   server finds ZKTeco terminals (port 4370) and remembers them.
 - **Probe:** enter one device IP to see its info (name, serial,
   firmware, user/record counts) and pull its employee list.
-- **Sync:** download the last 7 days of punches from one device or
-  all known devices. Records are deduplicated, so syncing twice is
-  harmless. Admins can enable scheduled auto-sync
-  (`ZK_SYNC_INTERVAL_SECS`, see the deployment guide).
+- **Sync:** download the last `ZK_SYNC_DAYS` days of punches
+  (default 7) from one device or all known devices. Records are
+  deduplicated, so syncing twice is harmless. Admins can enable
+  scheduled auto-sync (`ZK_SYNC_INTERVAL_SECS`, see the deployment
+  guide).
+- **Download full history:** per-device button that loads every
+  punch on the device regardless of the sync window — use it to
+  trace last month. Devices with ~150k records can take minutes;
+  already-stored records are skipped.
 - Each device shows online/offline status, last sync and last error.
   Only admins can scan/probe/sync.
 

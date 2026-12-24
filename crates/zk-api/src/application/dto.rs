@@ -289,6 +289,15 @@ pub struct SyncRequest {
     pub port: Option<u16>,
 }
 
+/// `POST /api/v1/devices/backfill` body: one device whose entire
+/// attendance history is downloaded and persisted, ignoring the
+/// `ZK_SYNC_DAYS` sync window.
+#[derive(Debug, Deserialize)]
+pub struct BackfillRequest {
+    pub ip: String,
+    pub port: Option<u16>,
+}
+
 /// `GET /api/v1/stored/devices/{ip}/status-history` response.
 #[derive(Debug, Serialize)]
 pub struct StatusHistoryResponse {

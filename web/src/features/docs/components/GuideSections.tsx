@@ -15,7 +15,7 @@ export function ConfigSection() { const { td } = useI18n();
     ['ZK_DEVICE_PASSWORD', '0', td('cfg_password')], ['ZK_API_DOCS', 'on', td('cfg_docs')],
     ['ZK_DB_PATH', './zk-attendance.db', td('cfg_db')],
     ['ZK_DATABASE_URL', '—', td('cfg_database_url')], ['ZK_ADMIN_USERNAME / ZK_ADMIN_PASSWORD', '—', td('cfg_admin')],
-    ['ZK_SYNC_INTERVAL_SECS', '0', td('cfg_sync')], ['ZK_USER_ID_WIDTH', '8', td('cfg_user_id_width')], ['ZK_WEBHOOK_URL / ZK_WEBHOOK_SECRET', '—', td('cfg_webhook')],
+    ['ZK_SYNC_INTERVAL_SECS', '0', td('cfg_sync')], ['ZK_SYNC_DAYS', '7', td('cfg_sync_days')], ['ZK_USER_ID_WIDTH', '8', td('cfg_user_id_width')], ['ZK_WEBHOOK_URL / ZK_WEBHOOK_SECRET', '—', td('cfg_webhook')],
   ].map(([v, d, m]) => ({ key: v, v, d, m }));
   return <Card id="config" title={<><SettingOutlined className="card-title-icon" />{td('config_h')}</>}><Html html={td('config_p')} />
     <Table pagination={false} size="small" dataSource={rows} columns={[

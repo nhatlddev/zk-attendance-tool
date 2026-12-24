@@ -36,8 +36,8 @@ use super::response::Response;
 use super::router::AppState;
 use super::timezone::ClientTimezone;
 use crate::application::dto::{
-    CreateApiKeyRequest, CreateUserRequest, CredentialsRequest, DatabaseChoiceRequest,
-    ProbeRequest, StatusResponse, SyncRequest,
+    BackfillRequest, CreateApiKeyRequest, CreateUserRequest, CredentialsRequest,
+    DatabaseChoiceRequest, ProbeRequest, StatusResponse, SyncRequest,
 };
 use crate::application::Principal;
 use crate::error::ApiError;
@@ -682,6 +682,29 @@ pub async fn sync_devices(
             let devices = Arc::clone(&state.devices);
             let actor = principal.actor.clone();
             let result = blocking(move || devices.sync(&actor, request)).await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/devices/backfill` — download and persist one
+/// device's entire attendance history, ignoring the sync window.
+/// Admin only; `409` while that device is already syncing.
+pub async fn backfill_device(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers).await?;
+            require_method(&method, "POST")?;
+            let request: BackfillRequest = parse_body(&body)?;
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let result = blocking(move || devices.backfill(&actor, request)).await?;
             Ok(Response::ok(result))
         }
         .await,

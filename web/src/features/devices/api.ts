@@ -20,6 +20,12 @@ export const syncDevices = async (
     })
   ).results;
 
+export const backfillDevice = (target: { ip: string; port: number }): Promise<SyncResult> =>
+  api<SyncResult>('/api/v1/devices/backfill', {
+    method: 'POST',
+    body: JSON.stringify(target),
+  });
+
 export const fetchStatusHistory = async (device: {
   ip: string;
   port: number;
