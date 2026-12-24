@@ -45,7 +45,13 @@ impl From<rusqlite::Error> for StoreError {
 
 impl From<postgres::Error> for StoreError {
     fn from(err: postgres::Error) -> Self {
-        Self::Database(err.to_string())
+        // postgres::Error's Display is just "db error"; surface the
+        // server message + SQLSTATE (never credentials) so failures
+        // are diagnosable from logs.
+        match err.as_db_error() {
+            Some(db) => Self::Database(format!("{} (SQLSTATE {})", db.message(), db.code().code())),
+            None => Self::Database(err.to_string()),
+        }
     }
 }
 
@@ -68,5 +74,5 @@ pub(crate) fn pg_conflict_or(err: postgres::Error, what: &str) -> StoreError {
     if err.code() == Some(&postgres::error::SqlState::UNIQUE_VIOLATION) {
         return StoreError::Conflict(format!("{what} already exists"));
     }
-    StoreError::Database(err.to_string())
+    StoreError::from(err)
 }
