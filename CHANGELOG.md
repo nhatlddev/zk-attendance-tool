@@ -19,6 +19,15 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   worker thread. Live-trace subscribe likewise defers its store
   writes to the blocking capture pump.
 
+### Changed
+- Schema migrations moved from hand-rolled version tracking to
+  refinery (Flyway-style): embedded
+  `crates/zk-store/migrations/{sqlite,postgres}/V<n>__<name>.sql`
+  files, applied on open and recorded with checksums in
+  `refinery_schema_history` (editing an applied migration now
+  fails at startup). Existing databases are baselined
+  automatically — no action needed, data is untouched.
+
 ### Added
 - Professional audit columns on every table (`created_at`,
   `modified_at`, `created_by`, `modified_by`, schema v3 on SQLite and

@@ -16,10 +16,12 @@ workspace = true
 [dependencies]
 chrono.workspace = true
 postgres.workspace = true
+refinery.workspace = true
 r2d2_postgres.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
 serde.workspace = true
+time.workspace = true
 tokio-postgres-rustls.workspace = true
 
 [dev-dependencies]

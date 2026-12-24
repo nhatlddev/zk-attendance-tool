@@ -324,7 +324,8 @@ fn device_status_transitions_and_sync_state() {
 #[test]
 fn migration_v2_database_gains_audit_columns_with_backfill() {
     // Build a current DB with data, then roll it back to the v2 shape
-    // (drop every audit column v3 added, user_version = 2) and reopen:
+    // (drop every audit column v3 added, drop the refinery history
+    // and set user_version = 2, i.e. a pre-refinery v2 database):
     // migration v3 must re-add the columns and backfill from the
     // domain timestamps, with actor 'system' (audit_log keeps its
     // original actor).
@@ -378,6 +379,7 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
              ALTER TABLE device_status_events DROP COLUMN modified_at;
              ALTER TABLE device_status_events DROP COLUMN created_by;
              ALTER TABLE device_status_events DROP COLUMN modified_by;
+             DROP TABLE refinery_schema_history;
              PRAGMA user_version = 2;",
         )
         .unwrap();
@@ -744,6 +746,7 @@ fn restore_upgrades_older_schema() {
          ALTER TABLE audit_log DROP COLUMN modified_at;
          ALTER TABLE audit_log DROP COLUMN created_by;
          ALTER TABLE audit_log DROP COLUMN modified_by;
+         DROP TABLE refinery_schema_history;
          PRAGMA user_version = 1;",
     );
 
@@ -758,4 +761,83 @@ fn restore_upgrades_older_schema() {
     assert!(target.user_by_username("admin").unwrap().is_some());
     // v2 columns/tables are back and queryable.
     assert!(target.list_devices().unwrap().is_empty());
+}
+
+#[test]
+fn refinery_history_recorded_and_pre_refinery_v3_baselined() {
+    let path = temp_db_path("refinery");
+    remove_db_files(&path);
+    let history = |path: &std::path::Path| -> Vec<(i64, String, String)> {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT version, name, checksum FROM refinery_schema_history \
+                 ORDER BY version",
+            )
+            .unwrap();
+        stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    };
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .create_user("admin", "hash", Role::Admin, "admin")
+            .unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
+    }
+    let rows = history(&path);
+    assert_eq!(
+        rows.iter().map(|row| row.0).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(rows[2].1, "audit_columns");
+    assert!(rows.iter().all(|row| !row.2.is_empty()));
+    // Simulate a pre-refinery v3 database (legacy marker only):
+    // reopening must baseline the history without re-running SQL
+    // or losing data.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("DROP TABLE refinery_schema_history; PRAGMA user_version = 3;")
+            .unwrap();
+    }
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.user_count().unwrap(), 1);
+        assert!(store.user_by_username("admin").unwrap().is_some());
+    }
+    assert_eq!(history(&path), rows, "baseline must restore exact history");
+    remove_db_files(&path);
+}
+
+#[test]
+fn refinery_checksum_tamper_is_rejected() {
+    let path = temp_db_path("tamper");
+    remove_db_files(&path);
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
+    }
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute(
+            "UPDATE refinery_schema_history SET checksum = '1' WHERE version = 3",
+            [],
+        )
+        .unwrap();
+    }
+    let err = Store::open(&path).unwrap_err();
+    assert!(
+        err.to_string().contains("migration"),
+        "tampered checksum must fail migration verification: {err}"
+    );
+    remove_db_files(&path);
 }

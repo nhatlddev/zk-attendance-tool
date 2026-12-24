@@ -20,6 +20,14 @@ rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 # r2d2 pool so the Store API stays sync; rustls/ring TLS (no OpenSSL,
 # Windows builds stay tooling-free), webpki roots for sslmode=require.
 postgres = "0.19"
+# Flyway-style schema migrations (embedded V<n>__<name>.sql files).
+# 0.9.2 is the newest line compatible with the workspace MSRV (1.85)
+# and the pinned drivers (rusqlite 0.37, postgres 0.19); 0.10 needs
+# Rust 1.92.
+refinery = { version = "0.9.2", default-features = false, features = ["rusqlite", "postgres"] }
+# Transitive via refinery; pinned because time >= 0.3.45 needs
+# Rust > 1.85. Remove once the workspace MSRV moves past 1.88.
+time = "=0.3.44"
 r2d2_postgres = "0.18"
 tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring", "webpki-roots"] }
 # Excel export; 0.90 is the newest line with MSRV <= 1.85, pure Rust

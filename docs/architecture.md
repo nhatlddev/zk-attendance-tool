@@ -63,7 +63,8 @@ MSRV is ≤ the workspace `rust-version` (1.85):
 | Crate | Purpose |
 |-------|---------|
 | `axum` 0.8 + `tokio` 1 | HTTP routing/server; async runtime for Phase 2 SSE. Blocking device/Argon2/SQLite work runs via `spawn_blocking`. |
-| `rusqlite` 0.37 (`bundled`) | SQLite without a system library — single-binary deployment holds. WAL mode, `user_version` migrations. |
+| `rusqlite` 0.37 (`bundled`) | SQLite without a system library — single-binary deployment holds. WAL mode. |
+| `refinery` 0.9 | Flyway-style schema migrations: embedded `V<n>__<name>.sql` files per backend, checksum history in `refinery_schema_history`. Pinned to 0.9 (0.10 needs Rust 1.92; workspace MSRV is 1.85), with transitive `time` pinned to 0.3.44 for the same reason. |
 | `argon2` 0.5 | Argon2id password hashing (PHC strings). |
 | `sha2` 0.10 | SHA-256 hashes of session tokens / API keys at rest. |
 | `getrandom` 0.3 | OS randomness for tokens, keys and password salts. |
@@ -144,11 +145,21 @@ and explicit per-backend SQL is easier to audit than a translation
 layer. Shared pieces are the model types, `like_pattern`, and the
 migration version numbering.
 
-Schema v3 on both backends (SQLite migrations in
-`crates/zk-store/src/migrations.rs` tracked by `PRAGMA user_version`;
-PostgreSQL migrations in `store/postgres/mod.rs` tracked by a
-`zk_schema_migrations` table; both applied idempotently on open,
-timestamps kept as TEXT in identical formats so API JSON matches):
+Schema v3 on both backends. Migrations are Flyway-style refinery
+files — `crates/zk-store/migrations/sqlite/V<n>__<name>.sql` and
+`crates/zk-store/migrations/postgres/V<n>__<name>.sql`, embedded
+into the binary and applied idempotently on open (grouped in one
+transaction; PostgreSQL additionally serializes on an advisory
+lock). Applied migrations are recorded with checksums in
+`refinery_schema_history`; editing an applied file fails checksum
+verification at startup. To change the schema, append
+`V<n+1>__<name>.sql` to **both** backend folders (same version
+numbering) — never edit a shipped migration. Databases created
+before refinery (legacy `PRAGMA user_version` /
+`zk_schema_migrations` markers) are baselined automatically on
+first open, and those markers are kept in sync afterwards.
+Timestamps are kept as TEXT in identical formats so API JSON
+matches:
 
 - `users(id, username UNIQUE, password_hash, role, created_at, disabled)`
 - `sessions(token_hash PK, user_id FK CASCADE, expires_at, created_at)`

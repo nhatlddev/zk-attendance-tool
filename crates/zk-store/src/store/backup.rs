@@ -37,7 +37,8 @@ const REQUIRED_TABLES: [&str; 4] = ["users", "devices", "attendance_records", "a
 /// Outcome of a successful [`Store::restore_bytes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RestoreInfo {
-    /// Schema version (`PRAGMA user_version`) of the uploaded backup,
+    /// Schema version of the uploaded backup (refinery history,
+    /// or the legacy `PRAGMA user_version` marker),
     /// before any upgrade migrations were applied to it.
     pub from_version: i64,
 }
@@ -169,9 +170,15 @@ fn validate_backup(path: &std::path::Path) -> StoreResult<i64> {
         )));
     }
 
-    let version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|err| invalid(format!("uploaded database is unreadable: {err}")))?;
+    // Accept both refinery-history backups and pre-refinery ones
+    // (legacy user_version marker only); take the higher signal so
+    // a newer backup is rejected whichever marker it carries.
+    let version = migrations::sqlite_schema_version(&conn)
+        .map_err(|err| invalid(format!("uploaded database is unreadable: {err}")))?
+        .max(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .map_err(|err| invalid(format!("uploaded database is unreadable: {err}")))?,
+        );
     let latest = migrations::latest_version();
     if !(1..=latest).contains(&version) {
         return Err(invalid(format!(
