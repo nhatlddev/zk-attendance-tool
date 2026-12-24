@@ -69,6 +69,14 @@ impl std::fmt::Debug for Backend {
 
 /// Handle to the database. Cheap to share via `Arc<Store>`; the
 /// backend can be swapped live during first-run setup.
+///
+/// **Threading contract:** every method is blocking. On PostgreSQL
+/// the sync client internally `block_on`s its own tokio runtime, so
+/// methods (and dropping the pooled clients they check out) must
+/// never run on a tokio async worker thread — that panics with
+/// "Cannot start a runtime from within a runtime". Callers in async
+/// code must use `spawn_blocking` (the zk-api http layer does this
+/// for every store-touching handler).
 #[derive(Debug)]
 pub struct Store {
     backend: RwLock<Arc<Backend>>,
