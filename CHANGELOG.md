@@ -7,6 +7,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Docs page table-of-contents links jump to sections again: the
+  Ant Design Anchor now scrolls the app content container (the
+  fixed-layout scroll area) instead of the window.
 - PostgreSQL backend no longer panics ("Cannot start a runtime from
   within a runtime") when entering the dashboard after setup: every
   store-touching HTTP handler (including per-request authentication,
