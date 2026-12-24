@@ -1,14 +1,15 @@
-import { useState } from 'react';
 import { Card, Table } from 'antd';
 import { AuditOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
+import TimestampText from '../../../shared/components/TimestampText';
+import { useTablePagination } from '../../../shared/lib/pagination';
 import { useAuditLog } from '../hooks';
 import type { AuditEntry } from '../types';
 
 export default function AuditPanel() {
   const { t } = useI18n();
-  const [page, setPage] = useState(1);
-  const audit = useAuditLog(page);
+  const pagination = useTablePagination(t, 50);
+  const audit = useAuditLog(pagination.page, pagination.pageSize);
 
   return (
     <Card title={<><AuditOutlined className="card-title-icon" />{t('auditLog')}</>}>
@@ -17,9 +18,9 @@ export default function AuditPanel() {
         loading={audit.isFetching}
         dataSource={audit.data?.entries ?? []}
         size="small"
-        pagination={{ current: page, pageSize: 50, total: audit.data?.total ?? 0, onChange: setPage }}
+        pagination={pagination.paginationProps(audit.data?.total ?? 0)}
         columns={[
-          { title: t('colTime'), dataIndex: 'ts' },
+          { title: t('colTime'), render: (_, r) => <TimestampText value={r.ts} /> },
           { title: t('colActor'), dataIndex: 'actor' },
           { title: t('colAction'), dataIndex: 'action' },
           { title: t('colDetail'), dataIndex: 'detail', ellipsis: true },

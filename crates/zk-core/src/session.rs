@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use zkteco::Zk;
 
+use crate::directory::UserDirectory;
 use crate::error::Result;
 use crate::event::{self, TaskKind, WorkerEvent};
 use crate::model::{
@@ -226,6 +227,13 @@ pub fn read_history(
     for user in &users {
         names.insert(user.user_id.clone(), user.name.clone());
     }
+    // Some firmware (ABS880) writes the internal uid instead of the
+    // employee PIN into attendance records; resolve via the directory.
+    let directory = UserDirectory::from_entries(
+        users
+            .iter()
+            .map(|user| (user.uid as u32, user.user_id.as_str(), user.name.as_str())),
+    );
     let _ = tx.send(WorkerEvent::Users {
         device: scope.clone(),
         users: names.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -257,15 +265,18 @@ pub fn read_history(
     let fetched_at = now_string();
     let records: Vec<AttendanceRecord> = attendance
         .into_iter()
-        .map(|item| AttendanceRecord {
-            device: scope.clone(),
-            user_name: names.get(&item.user_id).cloned().unwrap_or_default(),
-            user_id: item.user_id,
-            timestamp: item.timestamp.format("%Y-%m-%d %H:%M:%S").to_string(),
-            status: item.status,
-            punch: item.punch,
-            source: RecordSource::History,
-            fetched_at: fetched_at.clone(),
+        .map(|item| {
+            let (user_id, user_name) = directory.resolve(&item.user_id);
+            AttendanceRecord {
+                device: scope.clone(),
+                user_name,
+                user_id,
+                timestamp: item.timestamp.format("%Y-%m-%d %H:%M:%S").to_string(),
+                status: item.status,
+                punch: item.punch,
+                source: RecordSource::History,
+                fetched_at: fetched_at.clone(),
+            }
         })
         .collect();
 
@@ -387,73 +398,98 @@ pub fn spawn_live(
             );
 
             match connect(&config) {
-                Ok(mut zk) => match zk.live_capture(poll) {
-                    Ok(mut capture) => {
-                        attempt = 0;
-                        let _ = tx.send(WorkerEvent::LiveState {
-                            device: scope.clone(),
-                            state: LiveState::Active,
-                            detail: String::new(),
-                        });
-                        event::log(
-                            &tx,
-                            LogLevel::Info,
-                            scope.clone(),
-                            LogKind::TraceActive,
-                            config.ip.clone(),
-                        );
-                        loop {
-                            if stop.load(Ordering::SeqCst) {
-                                capture.stop();
-                            }
-                            match capture.next() {
-                                Some(Ok(Some(attendance))) => {
-                                    let record = AttendanceRecord {
-                                        device: scope.clone(),
-                                        user_name: String::new(),
-                                        user_id: attendance.user_id,
-                                        timestamp: attendance
-                                            .timestamp
-                                            .format("%Y-%m-%d %H:%M:%S")
-                                            .to_string(),
-                                        status: attendance.status,
-                                        punch: attendance.punch,
-                                        source: RecordSource::Live,
-                                        fetched_at: now_string(),
-                                    };
-                                    event::log(
-                                        &tx,
-                                        LogLevel::Trace,
-                                        scope.clone(),
-                                        LogKind::TracePunch,
-                                        format!("{} · {}", record.user_id, record.timestamp),
-                                    );
-                                    let _ = tx.send(WorkerEvent::Punch(record));
-                                }
-                                Some(Ok(None)) => {}
-                                Some(Err(err)) => {
-                                    event::log(
-                                        &tx,
-                                        LogLevel::Error,
-                                        scope.clone(),
-                                        LogKind::TraceError,
-                                        err.to_string(),
-                                    );
-                                    break;
-                                }
-                                None => break,
-                            }
+                Ok(mut zk) => {
+                    // Fetch the user directory on this connection so
+                    // live punches get the same uid -> employee-code
+                    // resolution as history (ABS880-style firmware).
+                    // A failed read only loses resolution for this
+                    // session; live_capture re-reads the directory
+                    // internally and will surface a real failure.
+                    let directory = match zk.get_users() {
+                        Ok(users) => UserDirectory::from_entries(users.iter().map(|user| {
+                            (user.uid as u32, user.user_id.as_str(), user.name.as_str())
+                        })),
+                        Err(err) => {
+                            event::log(
+                                &tx,
+                                LogLevel::Warn,
+                                scope.clone(),
+                                LogKind::UsersFail,
+                                err.to_string(),
+                            );
+                            UserDirectory::default()
                         }
-                        drop(capture);
+                    };
+                    match zk.live_capture(poll) {
+                        Ok(mut capture) => {
+                            attempt = 0;
+                            let _ = tx.send(WorkerEvent::LiveState {
+                                device: scope.clone(),
+                                state: LiveState::Active,
+                                detail: String::new(),
+                            });
+                            event::log(
+                                &tx,
+                                LogLevel::Info,
+                                scope.clone(),
+                                LogKind::TraceActive,
+                                config.ip.clone(),
+                            );
+                            loop {
+                                if stop.load(Ordering::SeqCst) {
+                                    capture.stop();
+                                }
+                                match capture.next() {
+                                    Some(Ok(Some(attendance))) => {
+                                        let (user_id, user_name) =
+                                            directory.resolve(&attendance.user_id);
+                                        let record = AttendanceRecord {
+                                            device: scope.clone(),
+                                            user_name,
+                                            user_id,
+                                            timestamp: attendance
+                                                .timestamp
+                                                .format("%Y-%m-%d %H:%M:%S")
+                                                .to_string(),
+                                            status: attendance.status,
+                                            punch: attendance.punch,
+                                            source: RecordSource::Live,
+                                            fetched_at: now_string(),
+                                        };
+                                        event::log(
+                                            &tx,
+                                            LogLevel::Trace,
+                                            scope.clone(),
+                                            LogKind::TracePunch,
+                                            format!("{} · {}", record.user_id, record.timestamp),
+                                        );
+                                        let _ = tx.send(WorkerEvent::Punch(record));
+                                    }
+                                    Some(Ok(None)) => {}
+                                    Some(Err(err)) => {
+                                        event::log(
+                                            &tx,
+                                            LogLevel::Error,
+                                            scope.clone(),
+                                            LogKind::TraceError,
+                                            err.to_string(),
+                                        );
+                                        break;
+                                    }
+                                    None => break,
+                                }
+                            }
+                            drop(capture);
+                        }
+                        Err(err) => event::log(
+                            &tx,
+                            LogLevel::Error,
+                            scope.clone(),
+                            LogKind::TraceError,
+                            err.to_string(),
+                        ),
                     }
-                    Err(err) => event::log(
-                        &tx,
-                        LogLevel::Error,
-                        scope.clone(),
-                        LogKind::TraceError,
-                        err.to_string(),
-                    ),
-                },
+                }
                 Err(err) => event::log(
                     &tx,
                     LogLevel::Error,

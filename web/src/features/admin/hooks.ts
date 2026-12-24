@@ -16,16 +16,16 @@ export const adminKeys = {
   all: ['admin'] as const,
   users: () => [...adminKeys.all, 'users'] as const,
   apiKeys: () => [...adminKeys.all, 'api-keys'] as const,
-  audit: (page: number) => [...adminKeys.all, 'audit', page] as const,
+  audit: (page: number, pageSize: number) => [...adminKeys.all, 'audit', page, pageSize] as const,
   system: () => [...adminKeys.all, 'system'] as const,
 };
 
 export const useUsers = () => useQuery({ queryKey: adminKeys.users(), queryFn: fetchUsers });
 export const useApiKeys = () => useQuery({ queryKey: adminKeys.apiKeys(), queryFn: fetchApiKeys });
-export const useAuditLog = (page: number) =>
+export const useAuditLog = (page: number, pageSize: number) =>
   useQuery({
-    queryKey: adminKeys.audit(page),
-    queryFn: () => fetchAuditLog(page),
+    queryKey: adminKeys.audit(page, pageSize),
+    queryFn: () => fetchAuditLog(page, pageSize),
     placeholderData: keepPreviousData,
   });
 
