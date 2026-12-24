@@ -6,6 +6,16 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Device diagnostic dump example:
+  `cargo run -p zk-core --example dump_device -- <ip>` connects to a
+  terminal directly and prints device info/sizes, the first users
+  and attendance records as the protocol crate returns them,
+  employee-code length histograms, and a simulation of directory
+  resolution (exact / uid-mapped / unmatched with examples). For
+  investigating devices that return unexpected codes; user
+  passwords are never printed.
+
 ### Fixed
 - ABS880 (iClock 880) attendance records no longer show meaningless
   3-4 digit codes: that firmware writes the internal user index

@@ -75,6 +75,24 @@ issue with the model, firmware version, and which operations worked
 never attach real employee records to issues or PRs; use synthetic
 data in tests and screenshots.
 
+### Diagnosing a device directly
+
+When a device returns unexpected employee codes, run the diagnostic
+dump against it — it prints device info/sizes, the first users and
+attendance records exactly as the protocol crate returns them,
+code-length histograms, and how directory resolution would map the
+records:
+
+```bash
+cargo run -p zk-core --example dump_device -- 172.16.18.11
+cargo run -p zk-core --example dump_device -- 172.16.18.11 --port 4370 --password 0 --limit 20
+cargo run -p zk-core --example dump_device -- 172.16.18.11 --udp --verbose
+```
+
+User passwords are never printed. The first `--limit` users/records
+do include real names/codes from your device, so redact before
+sharing publicly.
+
 ## Code of conduct
 
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
