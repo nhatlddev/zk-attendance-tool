@@ -4,15 +4,15 @@ import type { AttendanceFilters } from './types';
 
 export const attendanceKeys = {
   all: ['attendance'] as const,
-  list: (filters: AttendanceFilters, page: number) =>
-    [...attendanceKeys.all, 'list', filters, page] as const,
+  list: (filters: AttendanceFilters, page: number, pageSize: number) =>
+    [...attendanceKeys.all, 'list', filters, page, pageSize] as const,
   monthly: (month: string) => [...attendanceKeys.all, 'monthly', month] as const,
 };
 
-export function useAttendance(filters: AttendanceFilters, page: number) {
+export function useAttendance(filters: AttendanceFilters, page: number, pageSize: number) {
   return useQuery({
-    queryKey: attendanceKeys.list(filters, page),
-    queryFn: () => fetchAttendance(filters, page),
+    queryKey: attendanceKeys.list(filters, page, pageSize),
+    queryFn: () => fetchAttendance(filters, page, pageSize),
     placeholderData: keepPreviousData,
   });
 }

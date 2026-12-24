@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod directory;
 pub mod error;
 pub mod event;
 pub mod model;
@@ -17,6 +18,7 @@ pub mod scan;
 pub mod session;
 pub mod store;
 
+pub use directory::UserDirectory;
 pub use error::{CoreError, Result};
 pub use event::{TaskKind, WorkerEvent};
 pub use model::{

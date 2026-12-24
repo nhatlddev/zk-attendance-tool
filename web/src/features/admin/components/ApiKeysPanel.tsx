@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Alert, App, Button, Card, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
+import TimestampText from '../../../shared/components/TimestampText';
+import { useTablePagination } from '../../../shared/lib/pagination';
 import type { Role } from '../../auth/types';
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from '../hooks';
 import type { ApiKey } from '../types';
@@ -10,6 +12,7 @@ export default function ApiKeysPanel() {
   const { t } = useI18n();
   const { message } = App.useApp();
   const apiKeys = useApiKeys();
+  const pagination = useTablePagination(t);
   const createKey = useCreateApiKey();
   const revokeKey = useRevokeApiKey();
   // The plaintext key is shown once; it is local UI state, never cached.
@@ -61,12 +64,12 @@ export default function ApiKeysPanel() {
           rowKey="id"
           loading={apiKeys.isPending}
           dataSource={apiKeys.data ?? []}
-          pagination={false}
+          pagination={pagination.paginationProps()}
           columns={[
             { title: t('colName'), dataIndex: 'name' },
             { title: t('role'), dataIndex: 'role' },
-            { title: t('createdAt'), dataIndex: 'created_at' },
-            { title: t('lastUsed'), dataIndex: 'last_used_at' },
+            { title: t('createdAt'), render: (_, r) => <TimestampText value={r.created_at} /> },
+            { title: t('lastUsed'), render: (_, r) => <TimestampText value={r.last_used_at} /> },
             {
               title: t('colStatus'),
               render: (_, r) =>

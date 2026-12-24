@@ -1,6 +1,8 @@
 import { App, Button, Card, Form, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { DeleteOutlined, LockOutlined, TeamOutlined, UserAddOutlined, UserOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
+import TimestampText from '../../../shared/components/TimestampText';
+import { useTablePagination } from '../../../shared/lib/pagination';
 import type { Account, Role } from '../../auth/types';
 import { useCreateUser, useDeleteUser, useUsers } from '../hooks';
 
@@ -14,6 +16,7 @@ export default function UsersPanel() {
   const { t } = useI18n();
   const { message } = App.useApp();
   const users = useUsers();
+  const pagination = useTablePagination(t);
   const createUser = useCreateUser();
   const deleteUser = useDeleteUser();
 
@@ -52,14 +55,14 @@ export default function UsersPanel() {
           rowKey="id"
           loading={users.isPending}
           dataSource={users.data ?? []}
-          pagination={false}
+          pagination={pagination.paginationProps()}
           columns={[
             { title: t('username'), dataIndex: 'username' },
             {
               title: t('role'),
               render: (_, r) => <Tag color={r.role === 'admin' ? 'blue' : 'default'}>{r.role}</Tag>,
             },
-            { title: t('createdAt'), dataIndex: 'created_at' },
+            { title: t('createdAt'), render: (_, r) => <TimestampText value={r.created_at} /> },
             { title: t('modifiedBy'), dataIndex: 'modified_by' },
             {
               title: t('colActions'),

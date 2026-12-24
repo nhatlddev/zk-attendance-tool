@@ -7,6 +7,16 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- ABS880 (iClock 880) attendance records no longer show meaningless
+  3-4 digit codes: that firmware writes the internal user index
+  (`uid`) into its 16-byte attendance records instead of the
+  employee PIN. History download and live capture now resolve each
+  record against the device user directory — an exact `user_id`
+  match is kept, otherwise a numeric id matching a directory `uid`
+  is replaced with that user's real employee code and name, and
+  unmatched codes are kept unchanged so they stay visible as
+  anomalies. Already-stored short-code rows are not touched;
+  re-syncing writes corrected twins alongside them.
 - Employee codes keep their leading zeros: firmware that reports
   attendance user ids numerically (`00123456` arriving as `123456`)
   no longer breaks employee matching. Numeric codes that are 1-2
@@ -44,6 +54,15 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   automatically — no action needed, data is untouched.
 
 ### Added
+- Dashboard usability: a device Details drawer (all stored fields,
+  status history, copy-details button), self-explanatory
+  "Test connection" / scan / sync buttons with tooltips, page-size
+  changer (10/20/50/100) with totals on the devices, attendance,
+  monthly, employees, audit, users and API-key tables, orange
+  "anomaly code" tags on numeric employee codes shorter than 6
+  digits, and consistent `YYYY-MM-DD HH:mm:ss` timestamp rendering
+  (raw value in the tooltip) across tables. All strings localized
+  in vi/en/zh-CN/zh-TW.
 - Professional audit columns on every table (`created_at`,
   `modified_at`, `created_by`, `modified_by`, schema v3 on SQLite and
   PostgreSQL, backfilled on upgrade) with the acting user recorded
