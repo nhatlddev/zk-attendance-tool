@@ -122,8 +122,10 @@ struct LoginGuard {
     locked_until: Option<Instant>,
 }
 
-/// Auth/account use-cases over the store. Blocking (Argon2, SQLite):
-/// the http layer calls the expensive paths via `spawn_blocking`.
+/// Auth/account use-cases over the store. Blocking (Argon2, store):
+/// the http layer calls *every* method here via `spawn_blocking`,
+/// including `authenticate` — the sync PostgreSQL client panics on
+/// tokio worker threads (see `zk_store::Store`).
 #[derive(Debug)]
 pub struct AuthService {
     store: Arc<Store>,

@@ -13,8 +13,14 @@
 //! | users, API keys, audit log (management)          |   ✗    |   ✓   |
 //! | database backup / restore                        |   ✗    |   ✓   |
 //!
-//! Blocking work (device sessions, Argon2 password hashing, SQLite)
-//! runs on `spawn_blocking` so the async runtime never stalls.
+//! Blocking work (device sessions, Argon2 password hashing, and
+//! *every* store access) runs on `spawn_blocking`. This is a
+//! correctness rule, not just performance: the sync PostgreSQL
+//! client internally `block_on`s its own runtime, so calling (or
+//! dropping a pooled client) on a tokio worker thread panics with
+//! "Cannot start a runtime from within a runtime". SQLite never
+//! exposed this; PostgreSQL does. No handler may touch a service
+//! that reaches the store outside [`blocking`].
 
 use std::sync::Arc;
 
@@ -36,13 +42,17 @@ use crate::application::Principal;
 use crate::error::ApiError;
 
 /// Authenticate the request; 401 when credentials are missing/invalid.
-fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
-    state.auth.authenticate(&extract_credentials(headers))
+/// Runs on a blocking thread: session/API-key lookup hits the store
+/// on (almost) every request.
+async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
+    let auth = Arc::clone(&state.auth);
+    let credentials = extract_credentials(headers);
+    blocking(move || auth.authenticate(&credentials)).await
 }
 
 /// Authenticate and require the admin role (403 for viewers).
-fn authenticate_admin(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
-    let principal = authenticate(state, headers)?;
+async fn authenticate_admin(state: &AppState, headers: &HeaderMap) -> Result<Principal, ApiError> {
+    let principal = authenticate(state, headers).await?;
     principal.require_admin()?;
     Ok(principal)
 }
@@ -127,7 +137,9 @@ pub async fn setup_status(State(state): State<AppState>, method: Method) -> Resp
     render(
         async {
             require_method(&method, "GET")?;
-            Ok(Response::ok(state.setup.status()?))
+            let setup = Arc::clone(&state.setup);
+            let result = blocking(move || setup.status()).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -182,9 +194,11 @@ pub async fn system_info(
 ) -> Response {
     render(
         async {
-            authenticate_admin(&state, &headers)?;
+            authenticate_admin(&state, &headers).await?;
             require_method(&method, "GET")?;
-            Ok(Response::ok(state.setup.system_info()?))
+            let setup = Arc::clone(&state.setup);
+            let result = blocking(move || setup.system_info()).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -232,10 +246,11 @@ fn login_response(outcome: crate::application::auth::LoginOutcome, created: bool
 pub async fn logout(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
     render(
         async {
-            let principal = authenticate(&state, &headers)?;
+            let principal = authenticate(&state, &headers).await?;
             require_method(&method, "POST")?;
             let credentials = extract_credentials(&headers);
-            state.auth.logout(&principal, &credentials)?;
+            let auth = Arc::clone(&state.auth);
+            blocking(move || auth.logout(&principal, &credentials)).await?;
             Ok(Response::ok(StatusResponse { status: "ok" })
                 .with_header("Set-Cookie", &cleared_session_cookie()))
         }
@@ -246,7 +261,7 @@ pub async fn logout(State(state): State<AppState>, method: Method, headers: Head
 pub async fn me(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
     render(
         async {
-            let principal = authenticate(&state, &headers)?;
+            let principal = authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             Ok(Response::ok(state.auth.me(&principal)))
         }
@@ -259,7 +274,7 @@ pub async fn me(State(state): State<AppState>, method: Method, headers: HeaderMa
 pub async fn health(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             Ok(Response::ok(state.devices.health()))
         }
@@ -275,7 +290,7 @@ pub async fn probe(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "POST")?;
             let request: ProbeRequest = parse_body(&body)?;
             let devices = Arc::clone(&state.devices);
@@ -295,7 +310,7 @@ pub async fn devices(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
             let range = param(&params, "range").map(str::to_string);
@@ -318,7 +333,7 @@ pub async fn attendance(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
             let ip = param(&params, "ip").map(str::to_string);
@@ -352,9 +367,11 @@ pub async fn stored_devices(
 ) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
-            Ok(Response::ok(state.devices.stored_devices()?))
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || devices.stored_devices()).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -368,18 +385,27 @@ pub async fn stored_attendance(
 ) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
-            let result = state.devices.stored_attendance(
-                param(&params, "from"),
-                param(&params, "to"),
-                param(&params, "ip"),
-                param(&params, "user_id"),
-                param(&params, "search"),
-                param(&params, "limit"),
-                param(&params, "offset"),
-            )?;
+            let owned: Vec<Option<String>> =
+                ["from", "to", "ip", "user_id", "search", "limit", "offset"]
+                    .iter()
+                    .map(|name| param(&params, name).map(str::to_string))
+                    .collect();
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || {
+                devices.stored_attendance(
+                    owned[0].as_deref(),
+                    owned[1].as_deref(),
+                    owned[2].as_deref(),
+                    owned[3].as_deref(),
+                    owned[4].as_deref(),
+                    owned[5].as_deref(),
+                    owned[6].as_deref(),
+                )
+            })
+            .await?;
             Ok(Response::ok(result))
         }
         .await,
@@ -396,9 +422,13 @@ pub async fn users(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             match method.as_str() {
-                "GET" => Ok(Response::ok(state.auth.list_users()?)),
+                "GET" => {
+                    let auth = Arc::clone(&state.auth);
+                    let result = blocking(move || auth.list_users()).await?;
+                    Ok(Response::ok(result))
+                }
                 "POST" => {
                     let request: CreateUserRequest = parse_body(&body)?;
                     let auth = Arc::clone(&state.auth);
@@ -429,10 +459,11 @@ pub async fn user_by_id(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "DELETE")?;
             let id = parse_id(&id, "user")?;
-            state.auth.delete_user(&principal, id)?;
+            let auth = Arc::clone(&state.auth);
+            blocking(move || auth.delete_user(&principal, id)).await?;
             Ok(Response::ok(StatusResponse { status: "ok" }))
         }
         .await,
@@ -447,16 +478,21 @@ pub async fn api_keys(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             match method.as_str() {
-                "GET" => Ok(Response::ok(state.auth.list_api_keys()?)),
+                "GET" => {
+                    let auth = Arc::clone(&state.auth);
+                    let result = blocking(move || auth.list_api_keys()).await?;
+                    Ok(Response::ok(result))
+                }
                 "POST" => {
                     let request: CreateApiKeyRequest = parse_body(&body)?;
-                    let created = state.auth.create_api_key(
-                        &principal.actor,
-                        &request.name,
-                        request.role.as_deref(),
-                    )?;
+                    let auth = Arc::clone(&state.auth);
+                    let actor = principal.actor.clone();
+                    let created = blocking(move || {
+                        auth.create_api_key(&actor, &request.name, request.role.as_deref())
+                    })
+                    .await?;
                     Ok(Response::created(created))
                 }
                 _ => Err(ApiError::MethodNotAllowed("GET, POST")),
@@ -474,10 +510,12 @@ pub async fn api_key_by_id(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "DELETE")?;
             let id = parse_id(&id, "api key")?;
-            state.auth.revoke_api_key(&principal.actor, id)?;
+            let auth = Arc::clone(&state.auth);
+            let actor = principal.actor.clone();
+            blocking(move || auth.revoke_api_key(&actor, id)).await?;
             Ok(Response::ok(StatusResponse { status: "ok" }))
         }
         .await,
@@ -492,12 +530,14 @@ pub async fn audit_log(
 ) -> Response {
     render(
         async {
-            authenticate_admin(&state, &headers)?;
+            authenticate_admin(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
             let limit = parse_page(param(&params, "limit"), "limit", 200)?;
             let offset = parse_page(param(&params, "offset"), "offset", 0)?;
-            Ok(Response::ok(state.auth.audit_log(limit, offset)?))
+            let auth = Arc::clone(&state.auth);
+            let result = blocking(move || auth.audit_log(limit, offset)).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -533,7 +573,7 @@ pub async fn unknown_path(
     }
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             Err(ApiError::NotFound(uri.path().to_string()))
         }
         .await,
@@ -579,8 +619,8 @@ pub async fn live(
     use tokio_stream::wrappers::BroadcastStream;
     use tokio_stream::StreamExt;
 
-    let result = (|| -> Result<_, ApiError> {
-        let principal = authenticate(&state, &headers)?;
+    let result = async {
+        let principal = authenticate(&state, &headers).await?;
         require_method(&method, "GET")?;
         let params = parse_query(query.as_deref().unwrap_or_default())?;
         state.devices.subscribe_live(
@@ -588,7 +628,8 @@ pub async fn live(
             param(&params, "ip"),
             param(&params, "port"),
         )
-    })();
+    }
+    .await;
     match result {
         Ok(receiver) => {
             let stream = BroadcastStream::new(receiver).map(|item| {
@@ -624,7 +665,7 @@ pub async fn sync_devices(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "POST")?;
             let request: SyncRequest = if body.is_empty() {
                 SyncRequest::default()
@@ -648,9 +689,11 @@ pub async fn sync_status(
 ) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
-            Ok(Response::ok(state.devices.sync_status()?))
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || devices.sync_status()).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -666,15 +709,24 @@ pub async fn status_history(
 ) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
-            Ok(Response::ok(state.devices.status_history(
-                &ip,
-                param(&params, "port"),
-                param(&params, "limit"),
-                param(&params, "offset"),
-            )?))
+            let owned: Vec<Option<String>> = ["port", "limit", "offset"]
+                .iter()
+                .map(|name| param(&params, name).map(str::to_string))
+                .collect();
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || {
+                devices.status_history(
+                    &ip,
+                    owned[0].as_deref(),
+                    owned[1].as_deref(),
+                    owned[2].as_deref(),
+                )
+            })
+            .await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -690,9 +742,11 @@ pub async fn stats_overview(
 ) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
-            Ok(Response::ok(state.devices.overview()?))
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || devices.overview()).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -707,14 +761,23 @@ pub async fn stored_employees(
 ) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
-            Ok(Response::ok(state.devices.stored_employees(
-                param(&params, "search"),
-                param(&params, "limit"),
-                param(&params, "offset"),
-            )?))
+            let owned: Vec<Option<String>> = ["search", "limit", "offset"]
+                .iter()
+                .map(|name| param(&params, name).map(str::to_string))
+                .collect();
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || {
+                devices.stored_employees(
+                    owned[0].as_deref(),
+                    owned[1].as_deref(),
+                    owned[2].as_deref(),
+                )
+            })
+            .await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -729,12 +792,13 @@ pub async fn monthly_report(
 ) -> Response {
     render(
         async {
-            authenticate(&state, &headers)?;
+            authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
-            Ok(Response::ok(
-                state.devices.monthly_report(param(&params, "month"))?,
-            ))
+            let month = param(&params, "month").map(str::to_string);
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || devices.monthly_report(month.as_deref())).await?;
+            Ok(Response::ok(result))
         }
         .await,
     )
@@ -752,7 +816,7 @@ pub async fn export_attendance(
 ) -> Response {
     render(
         async {
-            let principal = authenticate(&state, &headers)?;
+            let principal = authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             let format = if uri.path().ends_with(".xlsx") {
                 "xlsx"
@@ -802,7 +866,7 @@ pub async fn export_attendance(
 pub async fn backup(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "GET")?;
             let devices = Arc::clone(&state.devices);
             let actor = principal.actor.clone();
@@ -837,7 +901,7 @@ pub async fn restore(
 ) -> Response {
     render(
         async {
-            let principal = authenticate_admin(&state, &headers)?;
+            let principal = authenticate_admin(&state, &headers).await?;
             require_method(&method, "POST")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
             if param(&params, "confirm") != Some("true") {
@@ -852,4 +916,35 @@ pub async fn restore(
         }
         .await,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression test for the PostgreSQL dashboard panic: the sync
+    /// `postgres` client `block_on`s its own runtime internally, which
+    /// panics ("Cannot start a runtime from within a runtime") on a
+    /// tokio worker thread. Every store-touching handler therefore
+    /// goes through [`blocking`]; this proves the helper really runs
+    /// the closure where a nested `block_on` is legal, using the same
+    /// shape the postgres crate uses. (No real PostgreSQL is available
+    /// in unit tests, and the SQLite-backed integration tests cannot
+    /// catch this class of bug.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blocking_runs_where_nested_block_on_is_legal() {
+        let worker = std::thread::current().id();
+        let (thread, value) = blocking(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|err| ApiError::internal(err.to_string()))?;
+            let value = runtime.block_on(async { 42 });
+            Ok((std::thread::current().id(), value))
+        })
+        .await
+        .unwrap();
+        assert_eq!(value, 42);
+        assert_ne!(thread, worker);
+    }
 }

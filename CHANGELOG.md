@@ -6,6 +6,16 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- PostgreSQL backend no longer panics ("Cannot start a runtime from
+  within a runtime") when entering the dashboard after setup: every
+  store-touching HTTP handler (including per-request authentication,
+  setup-status, stored-data/report reads and management endpoints)
+  now runs on `spawn_blocking`, as the sync PostgreSQL client must
+  never be called — or its pooled clients dropped — on a tokio
+  worker thread. Live-trace subscribe likewise defers its store
+  writes to the blocking capture pump.
+
 ### Added
 - PostgreSQL as a selectable alternative to SQLite: the first-run
   setup wizard gains a database step (SQLite default with optional

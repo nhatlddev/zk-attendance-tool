@@ -78,16 +78,20 @@ impl LiveHub {
         channels.insert(key.clone(), sender.clone());
         drop(channels);
 
-        let _ = self.store.ensure_device(ip, port);
-        self.audit(actor, "live_start", &format!("{ip}:{port}"));
         // No synthetic "connecting" here: the capture emits its own.
-
+        // Store writes (ensure_device/audit) happen inside the
+        // blocking pump, never on the caller's async thread: the
+        // sync PostgreSQL client panics if used from a tokio worker.
         let gateway = Arc::clone(&self.gateway);
         let store = Arc::clone(&self.store);
         let webhook = self.webhook.clone();
         let hub_channels = Arc::clone(&self.channels);
         let actor = actor.to_string();
         tokio::task::spawn_blocking(move || {
+            let _ = store.ensure_device(&key.0, key.1);
+            if let Err(err) = store.audit(&actor, "live_start", &format!("{}:{}", key.0, key.1)) {
+                eprintln!("zk-api: audit log write failed (live_start): {err}");
+            }
             pump(gateway, store, webhook, hub_channels, sender, key, actor);
         });
         receiver
@@ -99,12 +103,6 @@ impl LiveHub {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .len()
-    }
-
-    fn audit(&self, actor: &str, action: &str, detail: &str) {
-        if let Err(err) = self.store.audit(actor, action, detail) {
-            eprintln!("zk-api: audit log write failed ({action}): {err}");
-        }
     }
 }
 
