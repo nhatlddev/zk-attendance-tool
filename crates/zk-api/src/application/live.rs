@@ -178,6 +178,14 @@ fn pump(
                     break;
                 }
             }
+            Some(LiveEvent::Users(users)) => {
+                // Directory read on (re)connect: persist names so
+                // live-only use still populates employees.
+                let users = super::user_id::normalize_users(users, user_id_width);
+                if let Err(err) = store.upsert_employees(ip, *port, &users, SYSTEM_ACTOR) {
+                    eprintln!("zk-api: live employee upsert failed ({ip}:{port}): {err}");
+                }
+            }
             Some(LiveEvent::Punch(mut record)) => {
                 record.user_id = super::user_id::normalize_user_id(&record.user_id, user_id_width);
                 let inserted = store

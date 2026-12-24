@@ -105,6 +105,10 @@ impl DeviceGateway for StubGateway {
                 record("2026-12-15 08:01:00"),
                 record("2026-12-23 17:30:00"),
             ],
+            users: vec![
+                ("1".to_string(), "An".to_string()),
+                ("1050017".to_string(), "DOAN THI GAM".to_string()),
+            ],
             truncated: false,
         })
     }
@@ -1179,6 +1183,63 @@ async fn sync_persists_recent_window_and_dedupes() {
     assert_eq!(history.json()["events"][0]["status"], "online");
 }
 
+#[tokio::test]
+async fn download_and_sync_persist_employee_names_without_probe() {
+    // Regression: scan+sync without probe left employees empty, so the
+    // dashboard showed user_id instead of names.
+    let app = app();
+    let admin = app.setup_admin().await;
+    let headers = [("Authorization", admin.as_str())];
+
+    let download = app
+        .call("GET", "/api/v1/attendance?ip=192.168.1.201", "", &headers)
+        .await;
+    assert_eq!(download.status, StatusCode::OK, "{}", download.text());
+    let employees = app
+        .call("GET", "/api/v1/stored/employees", "", &headers)
+        .await;
+    assert_eq!(employees.json()["total"], 2, "{}", employees.text());
+    let body = employees.json();
+    let names: Vec<&str> = body["employees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"An"), "{names:?}");
+    assert!(names.contains(&"DOAN THI GAM"), "{names:?}");
+    // 7-digit code stored zero-padded to the configured width.
+    assert!(body["employees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["user_id_on_device"] == "01050017"));
+    let stored = app
+        .call("GET", "/api/v1/stored/attendance", "", &headers)
+        .await;
+    assert_eq!(stored.json()["records"][0]["user_name"], "An");
+
+    // Sync path alone (fresh app, no probe/download first).
+    let app = self::app();
+    let admin = app.setup_admin().await;
+    let headers = [("Authorization", admin.as_str())];
+    let sync = app
+        .call(
+            "POST",
+            "/api/v1/devices/sync",
+            r#"{"ip":"192.168.1.201"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(sync.status, StatusCode::OK, "{}", sync.text());
+    assert_eq!(sync.json()["results"][0]["ok"], true);
+    let employees = app
+        .call("GET", "/api/v1/stored/employees?search=GAM", "", &headers)
+        .await;
+    assert_eq!(employees.json()["total"], 1, "{}", employees.text());
+    assert_eq!(employees.json()["employees"][0]["name"], "DOAN THI GAM");
+}
+
 // ---- Phase 3: dashboard data, reports, export ----
 
 /// Seed one device + employee + 3 December punches via probe/download,
@@ -1214,7 +1275,7 @@ async fn overview_stats_and_recent_punches() {
     let body = response.json();
     assert_eq!(body["devices_total"], 1);
     assert_eq!(body["devices_online"], 1);
-    assert_eq!(body["employees_total"], 1);
+    assert_eq!(body["employees_total"], 2);
     assert_eq!(body["recent_punches"].as_array().unwrap().len(), 3);
     assert_eq!(body["recent_punches"][0]["user_name"], "An");
     assert_eq!(body["devices"][0]["ip"], "192.168.1.201");
@@ -1229,12 +1290,12 @@ async fn employees_directory_search_and_paging() {
         .call("GET", "/api/v1/stored/employees", "", &headers)
         .await;
     assert_eq!(all.status, StatusCode::OK);
-    assert_eq!(all.json()["total"], 1);
+    assert_eq!(all.json()["total"], 2);
     assert_eq!(all.json()["employees"][0]["name"], "An");
     assert_eq!(all.json()["employees"][0]["device_ip"], "192.168.1.201");
 
     let hit = app
-        .call("GET", "/api/v1/stored/employees?search=an", "", &headers)
+        .call("GET", "/api/v1/stored/employees?search=gam", "", &headers)
         .await;
     assert_eq!(hit.json()["total"], 1);
     let miss = app

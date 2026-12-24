@@ -17,6 +17,11 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   passwords are never printed.
 
 ### Fixed
+- Employee names no longer missing after scan+sync: attendance
+  download, scheduled/manual sync and live capture now persist the
+  user directory read alongside the history, instead of only probe
+  doing so. Previously a device that was scanned and synced but
+  never probed showed user ids instead of names in the dashboard.
 - ABS880 (iClock 880) attendance records no longer show meaningless
   3-4 digit codes: that firmware writes the internal user index
   (`uid`) into its 16-byte attendance records instead of the

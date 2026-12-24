@@ -32,6 +32,9 @@ pub struct ScanOutcome {
 #[derive(Debug)]
 pub struct AttendanceOutcome {
     pub records: Vec<AttendanceRecord>,
+    /// `(user_id, name)` directory read alongside the history, so
+    /// callers can persist employee names without a separate probe.
+    pub users: Vec<(String, String)>,
     pub truncated: bool,
 }
 
@@ -90,6 +93,9 @@ pub enum LiveEvent {
     State { state: String, detail: String },
     /// Someone punched on the device.
     Punch(AttendanceRecord),
+    /// User directory read when the capture (re)connected:
+    /// `(user_id, name)` pairs, for persisting employee names.
+    Users(Vec<(String, String)>),
     /// Capture error (the session reconnects afterwards).
     Error(String),
 }

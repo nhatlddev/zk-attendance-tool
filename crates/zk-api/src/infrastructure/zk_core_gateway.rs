@@ -163,10 +163,12 @@ impl DeviceGateway for ZkCoreGateway {
         let deadline = Instant::now() + self.attendance_timeout;
 
         let mut records = Vec::new();
+        let mut users = Vec::new();
         let mut truncated = false;
         let mut failure = None;
         loop {
             match next_event(&rx, deadline, &stop, "attendance download")? {
+                WorkerEvent::Users { users: list, .. } => users = list,
                 WorkerEvent::Attendance {
                     records: chunk,
                     truncated: chunk_truncated,
@@ -191,7 +193,11 @@ impl DeviceGateway for ZkCoreGateway {
 
         match failure {
             Some(message) => Err(GatewayError::Device(message)),
-            None => Ok(AttendanceOutcome { records, truncated }),
+            None => Ok(AttendanceOutcome {
+                records,
+                users,
+                truncated,
+            }),
         }
     }
 
@@ -223,6 +229,7 @@ impl DeviceGateway for ZkCoreGateway {
                         detail,
                     }),
                     WorkerEvent::Punch(record) => Some(LiveEvent::Punch(record)),
+                    WorkerEvent::Users { users, .. } => Some(LiveEvent::Users(users)),
                     WorkerEvent::Log(entry) if entry.level == LogLevel::Error => {
                         Some(LiveEvent::Error(entry.detail))
                     }

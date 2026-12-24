@@ -406,9 +406,20 @@ pub fn spawn_live(
                     // session; live_capture re-reads the directory
                     // internally and will surface a real failure.
                     let directory = match zk.get_users() {
-                        Ok(users) => UserDirectory::from_entries(users.iter().map(|user| {
-                            (user.uid as u32, user.user_id.as_str(), user.name.as_str())
-                        })),
+                        Ok(users) => {
+                            // Surface the directory so API consumers can
+                            // persist employee names from live alone.
+                            let _ = tx.send(WorkerEvent::Users {
+                                device: scope.clone(),
+                                users: users
+                                    .iter()
+                                    .map(|user| (user.user_id.clone(), user.name.clone()))
+                                    .collect(),
+                            });
+                            UserDirectory::from_entries(users.iter().map(|user| {
+                                (user.uid as u32, user.user_id.as_str(), user.name.as_str())
+                            }))
+                        }
                         Err(err) => {
                             event::log(
                                 &tx,

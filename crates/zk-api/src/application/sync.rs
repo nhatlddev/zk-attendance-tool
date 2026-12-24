@@ -253,6 +253,12 @@ impl SyncService {
             Ok(outcome) => outcome,
             Err(err) => return fail(err.to_string()),
         };
+        // Persist employee names from the directory read with the
+        // history, so sync alone (no probe) populates the directory.
+        let users = super::user_id::normalize_users(outcome.users.clone(), self.user_id_width);
+        if let Err(err) = self.store.upsert_employees(ip, port, &users, actor) {
+            return fail(err.to_string());
+        }
         let cutoff = (chrono::Local::now() - chrono::Duration::days(SYNC_WINDOW_DAYS))
             .format("%Y-%m-%d %H:%M:%S")
             .to_string();
