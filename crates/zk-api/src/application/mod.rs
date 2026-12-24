@@ -9,6 +9,7 @@
 pub mod auth;
 pub mod dto;
 pub mod export;
+pub mod jobs;
 pub mod live;
 pub mod service;
 pub mod setup;
@@ -17,6 +18,7 @@ pub mod user_id;
 pub mod webhook;
 
 pub use auth::{AuthService, Credentials, Principal, PrincipalKind};
+pub use jobs::{JobDevice, JobRegistry, JobSnapshot};
 pub use live::{LiveHub, LiveStreamEvent};
 pub use service::{DeviceService, MAX_SCAN_HOSTS};
 pub use setup::SetupService;

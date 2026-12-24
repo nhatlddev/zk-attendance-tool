@@ -18,6 +18,15 @@ pub enum WorkerEvent {
         checked: usize,
         total: usize,
     },
+    /// Progress of a probe/history operation. `processed`/`total`
+    /// are `None` while the count is not knowable (e.g. the device
+    /// is still streaming the history block).
+    Progress {
+        device: String,
+        phase: &'static str,
+        processed: Option<usize>,
+        total: Option<usize>,
+    },
     ScanHostOpen {
         ip: String,
         port: u16,

@@ -7,6 +7,18 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Progress bars for long operations: probe/scan/sync/backfill/
+  attendance download can run as async jobs
+  (`POST /api/v1/jobs/...` → 202, poll `GET /api/v1/jobs/{id}`),
+  reporting phase (connecting/reading users/downloading/
+  persisting/scanning), processed/total counts, stored rows,
+  elapsed time and an honest overall percent (`null` =
+  indeterminate while the device streams its history block).
+  The dashboard Devices page shows an Ant Design progress bar
+  with phase, counts and elapsed seconds instead of a spinner.
+  Synchronous endpoints are unchanged for API clients; overlap
+  protection (409), audit and sync status behave as before.
+  Finished jobs expire after 10 minutes.
 - Full-history backfill + configurable sync window: sync persists
   the last `ZK_SYNC_DAYS` days (default 7, `0` = all history), and
   the new admin endpoint `POST /api/v1/devices/backfill` (Devices

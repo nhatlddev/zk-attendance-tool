@@ -1,30 +1,37 @@
 import { api, qs } from '../../shared/api/http';
-import type { StatusEvent, StoredDevice, SyncResult } from './types';
+import type { Job } from '../../shared/lib/job';
+import type { DeviceTarget, StatusEvent, StoredDevice } from './types';
 
 export const fetchDevices = async (): Promise<StoredDevice[]> =>
   (await api<{ devices: StoredDevice[] }>('/api/v1/stored/devices')).devices;
 
-export const scanDevices = (range: string): Promise<{ found: number }> =>
-  api<{ found: number }>(`/api/v1/devices${qs({ range })}`);
+/**
+ * Long device operations run as background jobs: each start call
+ * returns 202 with the Job, then fetchJob polls it to completion.
+ * Starting a sync/backfill for a device that already has one running
+ * fails synchronously with 409.
+ */
+const startJob = (kind: string, body: Record<string, unknown>): Promise<Job> =>
+  api<Job>(`/api/v1/jobs/${kind}`, { method: 'POST', body: JSON.stringify(body) });
 
-export const probeDevice = (device: { ip: string; port: number }): Promise<unknown> =>
-  api('/api/v1/devices/probe', { method: 'POST', body: JSON.stringify(device) });
+export const startProbeJob = (device: DeviceTarget): Promise<Job> => startJob('probe', { ...device });
 
-export const syncDevices = async (
-  target?: { ip: string; port: number },
-): Promise<SyncResult[]> =>
-  (
-    await api<{ results: SyncResult[] }>('/api/v1/devices/sync', {
-      method: 'POST',
-      body: JSON.stringify(target ?? {}),
-    })
-  ).results;
+export const startScanJob = (range: string, port?: number): Promise<Job> =>
+  startJob('scan', port === undefined ? { range } : { range, port });
 
-export const backfillDevice = (target: { ip: string; port: number }): Promise<SyncResult> =>
-  api<SyncResult>('/api/v1/devices/backfill', {
-    method: 'POST',
-    body: JSON.stringify(target),
-  });
+/** No target = sync every known device. */
+export const startSyncJob = (target?: DeviceTarget): Promise<Job> =>
+  startJob('sync', target ? { ...target } : {});
+
+export const startBackfillJob = (target: DeviceTarget): Promise<Job> =>
+  startJob('backfill', { ...target });
+
+export const startAttendanceJob = (
+  target: DeviceTarget & { from?: string; to?: string },
+): Promise<Job> => startJob('attendance', { ...target });
+
+export const fetchJob = (id: string): Promise<Job> =>
+  api<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`);
 
 export const fetchStatusHistory = async (device: {
   ip: string;

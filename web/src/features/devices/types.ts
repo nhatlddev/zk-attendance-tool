@@ -42,3 +42,25 @@ export interface SyncResult {
   duration_ms: number;
   error: string | null;
 }
+
+/** Job contract is shared (attendance jobs reuse it); re-exported here. */
+export type { Job, JobKind, JobPhase, JobState } from '../../shared/lib/job';
+
+export interface DeviceTarget {
+  ip: string;
+  port: number;
+}
+
+/** Result payload of a finished scan job. */
+export interface ScanJobResult {
+  range: string;
+  found: number;
+  elapsed_ms: number;
+  stopped: boolean;
+  devices: unknown[];
+}
+
+/** Result payload of a finished sync job (one entry per device). */
+export interface SyncJobResult {
+  results: SyncResult[];
+}

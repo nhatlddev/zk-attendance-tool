@@ -697,6 +697,9 @@ impl AppState {
                 self.scan_checked = checked;
                 self.scan_total = total;
             }
+            // Desktop UI shows busy spinners; progress detail is
+            // consumed by the API job registry.
+            WorkerEvent::Progress { .. } => {}
             WorkerEvent::ScanHostOpen { ip, port, detail } => {
                 self.push_log(
                     LogLevel::Warn,

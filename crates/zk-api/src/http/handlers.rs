@@ -729,6 +729,163 @@ pub async fn sync_status(
     )
 }
 
+// ---- async jobs with progress ----
+
+/// `POST /api/v1/jobs/probe` — start a probe job (202 + snapshot).
+pub async fn start_probe_job(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers).await?;
+            require_method(&method, "POST")?;
+            let request: ProbeRequest = parse_body(&body)?;
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let job = blocking(move || devices.start_probe_job(&actor, request)).await?;
+            Ok(Response::with_status(202, job))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/jobs/scan?range=&port=` — start a scan job.
+pub async fn start_scan_job(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers).await?;
+            require_method(&method, "POST")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let range = param(&params, "range").map(str::to_string);
+            let port = param(&params, "port").map(str::to_string);
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let job = blocking(move || devices.start_scan_job(&actor, range, port)).await?;
+            Ok(Response::with_status(202, job))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/jobs/sync` — start a sync job (one device or all).
+pub async fn start_sync_job(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers).await?;
+            require_method(&method, "POST")?;
+            let request: SyncRequest = if body.is_empty() {
+                SyncRequest::default()
+            } else {
+                parse_body(&body)?
+            };
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let job = blocking(move || devices.start_sync_job(&actor, request)).await?;
+            Ok(Response::with_status(202, job))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/jobs/backfill` — start a full-history backfill job.
+pub async fn start_backfill_job(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers).await?;
+            require_method(&method, "POST")?;
+            let request: BackfillRequest = parse_body(&body)?;
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let job = blocking(move || devices.start_backfill_job(&actor, request)).await?;
+            Ok(Response::with_status(202, job))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/v1/jobs/attendance?ip=&port=&from=&to=` — start a
+/// history-download job.
+pub async fn start_attendance_job(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            let principal = authenticate_admin(&state, &headers).await?;
+            require_method(&method, "POST")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let owned: Vec<Option<String>> = ["ip", "port", "from", "to"]
+                .iter()
+                .map(|name| param(&params, name).map(str::to_string))
+                .collect();
+            let devices = Arc::clone(&state.devices);
+            let actor = principal.actor.clone();
+            let job = blocking(move || {
+                let [ip, port, from, to] =
+                    <[Option<String>; 4]>::try_from(owned).unwrap_or_default();
+                devices.start_attendance_job(&actor, ip, port, from, to)
+            })
+            .await?;
+            Ok(Response::with_status(202, job))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/jobs/{id}` — poll one job's progress/result.
+pub async fn job_by_id(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    render(
+        async {
+            authenticate_admin(&state, &headers).await?;
+            require_method(&method, "GET")?;
+            match state.devices.job(&id) {
+                Some(job) => Ok(Response::ok(job)),
+                None => Err(ApiError::NotFound(format!("/api/v1/jobs/{id}"))),
+            }
+        }
+        .await,
+    )
+}
+
+/// `GET /api/v1/jobs` — recent jobs, newest first.
+pub async fn jobs(State(state): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    render(
+        async {
+            authenticate_admin(&state, &headers).await?;
+            require_method(&method, "GET")?;
+            Ok(Response::ok(
+                serde_json::json!({ "jobs": state.devices.jobs() }),
+            ))
+        }
+        .await,
+    )
+}
+
 /// `GET /api/v1/stored/devices/{ip}/status-history?port=&limit=&offset=`
 pub async fn status_history(
     State(state): State<AppState>,
