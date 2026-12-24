@@ -8,8 +8,10 @@
 //! - SQLite is bundled via `rusqlite`'s `bundled` feature, so the
 //!   single-binary deployment story holds: no system SQLite needed.
 //! - File databases run in WAL mode with foreign keys on.
-//! - Schema upgrades are versioned migrations (`PRAGMA user_version`),
-//!   applied idempotently on open; see [`migrations`].
+//! - Schema upgrades are Flyway-style refinery migrations
+//!   (`migrations/{sqlite,postgres}/V<n>__<name>.sql`, embedded,
+//!   checksum-verified), applied idempotently on open; see
+//!   [`migrations`].
 //! - Secrets are never stored in plaintext: password hashes are Argon2
 //!   PHC strings produced by the caller, session/API-key rows hold only
 //!   SHA-256 hashes.

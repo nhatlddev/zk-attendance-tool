@@ -1,170 +1,244 @@
-//! Schema migrations, tracked with SQLite's `user_version` pragma.
+//! Schema migrations via [refinery](https://github.com/rust-db/refinery)
+//! (Flyway-style): versioned SQL files under
+//! `crates/zk-store/migrations/{sqlite,postgres}/V<n>__<name>.sql`,
+//! embedded into the binary, applied on open, and recorded with
+//! checksums in `refinery_schema_history`. Editing an applied
+//! migration fails checksum verification on the next open — always
+//! append a new `V<n+1>__….sql` to **both** backend folders instead.
 //!
-//! Each migration runs in its own transaction and bumps `user_version`
-//! to its index + 1, so opening an existing database is idempotent and
-//! a crash mid-migration cannot leave a half-applied schema. Never edit
-//! a shipped migration; append a new one instead.
+//! Databases created before refinery (schema v1–v3 tracked by
+//! SQLite's `PRAGMA user_version` / PostgreSQL's
+//! `zk_schema_migrations`) are baselined on first open: refinery's
+//! `Target::FakeVersion` records the already-applied versions in
+//! the history table (with the real names/checksums) without
+//! re-running their SQL, then normal migration continues. The old
+//! markers are kept in sync afterwards so older binaries and
+//! backup validation still read the right version.
+//!
+//! All pending migrations run grouped in a single transaction
+//! (both backends have transactional DDL), so a crash mid-upgrade
+//! cannot leave a half-applied schema or history rows without the
+//! schema they describe. Callers must run this on a blocking
+//! thread / at startup — the drivers are synchronous.
 
+use postgres::Client as PgClient;
+use refinery::{Runner, Target};
 use rusqlite::Connection;
 
-use crate::error::StoreResult;
+use crate::error::{StoreError, StoreResult};
 
-/// Ordered schema migrations; `MIGRATIONS[i]` upgrades version `i` to
-/// `i + 1`.
-const MIGRATIONS: &[&str] = &[
-    // v1: Phase 1 server schema — accounts, sessions, API keys,
-    // devices, employees, attendance records, audit log.
-    "
-    CREATE TABLE users (
-        id INTEGER PRIMARY KEY,
-        username TEXT NOT NULL UNIQUE,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('admin', 'viewer')),
-        created_at TEXT NOT NULL,
-        disabled INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE sessions (
-        token_hash TEXT PRIMARY KEY,
-        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        expires_at TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    );
-    CREATE INDEX idx_sessions_user ON sessions(user_id);
-    CREATE TABLE api_keys (
-        id INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        key_hash TEXT NOT NULL UNIQUE,
-        role TEXT NOT NULL CHECK (role IN ('admin', 'viewer')),
-        created_at TEXT NOT NULL,
-        last_used_at TEXT,
-        revoked INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE devices (
-        ip TEXT NOT NULL,
-        port INTEGER NOT NULL,
-        serial TEXT,
-        name TEXT,
-        model TEXT,
-        firmware TEXT,
-        users_count INTEGER,
-        records_count INTEGER,
-        first_seen TEXT NOT NULL,
-        last_seen TEXT NOT NULL,
-        PRIMARY KEY (ip, port)
-    );
-    CREATE TABLE employees (
-        device_ip TEXT NOT NULL,
-        device_port INTEGER NOT NULL,
-        user_id_on_device TEXT NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        privilege INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (device_ip, device_port, user_id_on_device)
-    );
-    CREATE TABLE attendance_records (
-        id INTEGER PRIMARY KEY,
-        device_ip TEXT NOT NULL,
-        device_port INTEGER NOT NULL,
-        user_id_on_device TEXT NOT NULL,
-        timestamp TEXT NOT NULL,
-        status INTEGER NOT NULL,
-        punch INTEGER NOT NULL,
-        source TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        UNIQUE (device_ip, device_port, user_id_on_device, timestamp, status, punch)
-    );
-    CREATE INDEX idx_attendance_ts ON attendance_records(timestamp);
-    CREATE INDEX idx_attendance_device ON attendance_records(device_ip, device_port);
-    CREATE TABLE audit_log (
-        id INTEGER PRIMARY KEY,
-        ts TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        action TEXT NOT NULL,
-        detail TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX idx_audit_ts ON audit_log(ts);
-    ",
-    // v2: Phase 2 device status tracking + sync state.
-    "
-    ALTER TABLE devices ADD COLUMN status TEXT NOT NULL DEFAULT 'unknown'
-        CHECK (status IN ('unknown', 'online', 'offline'));
-    ALTER TABLE devices ADD COLUMN last_sync_at TEXT;
-    ALTER TABLE devices ADD COLUMN last_error TEXT;
-    CREATE TABLE device_status_events (
-        id INTEGER PRIMARY KEY,
-        device_ip TEXT NOT NULL,
-        device_port INTEGER NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('unknown', 'online', 'offline')),
-        ts TEXT NOT NULL,
-        detail TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX idx_device_status_ts
-        ON device_status_events(device_ip, device_port, ts);
-    ",
-    // v3: professional audit columns on every table (created_at /
-    // modified_at / created_by / modified_by, UTC RFC3339 text), modeled
-    // on a JPA BaseEntity. Existing rows backfill from their domain
-    // timestamp where one exists; actor defaults to 'system'.
-    "
-    ALTER TABLE users ADD COLUMN modified_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE users ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE users ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE users SET modified_at = created_at;
-    ALTER TABLE sessions ADD COLUMN modified_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE sessions ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE sessions ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE sessions SET modified_at = created_at;
-    ALTER TABLE api_keys ADD COLUMN modified_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE api_keys ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE api_keys ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE api_keys SET modified_at = COALESCE(last_used_at, created_at);
-    ALTER TABLE devices ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE devices ADD COLUMN modified_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE devices ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE devices ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE devices SET created_at = first_seen, modified_at = last_seen;
-    ALTER TABLE employees RENAME COLUMN updated_at TO modified_at;
-    ALTER TABLE employees ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE employees ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE employees ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE employees SET created_at = modified_at;
-    ALTER TABLE attendance_records ADD COLUMN modified_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE attendance_records ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE attendance_records ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE attendance_records SET modified_at = created_at;
-    ALTER TABLE audit_log ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE audit_log ADD COLUMN modified_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE audit_log ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE audit_log ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE audit_log SET created_at = ts, modified_at = ts,
-        created_by = actor, modified_by = actor;
-    ALTER TABLE device_status_events ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE device_status_events ADD COLUMN modified_at TEXT NOT NULL DEFAULT '';
-    ALTER TABLE device_status_events ADD COLUMN created_by TEXT NOT NULL DEFAULT 'system';
-    ALTER TABLE device_status_events ADD COLUMN modified_by TEXT NOT NULL DEFAULT 'system';
-    UPDATE device_status_events SET created_at = ts, modified_at = ts;
-    ",
-];
-
-/// Current schema version this build expects.
-pub fn latest_version() -> i64 {
-    MIGRATIONS.len() as i64
+mod sqlite_migrations {
+    use refinery::embed_migrations;
+    embed_migrations!("migrations/sqlite");
 }
 
-/// Apply every pending migration. Safe to call on every open.
-pub fn migrate(conn: &mut Connection) -> StoreResult<()> {
-    let current: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    for (index, sql) in MIGRATIONS.iter().enumerate() {
-        let target = index as i64 + 1;
-        if current >= target {
-            continue;
-        }
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
-        // PRAGMA does not accept bound parameters; target is our own
-        // integer, never user input.
-        tx.execute_batch(&format!("PRAGMA user_version = {target}"))?;
-        tx.commit()?;
+mod postgres_migrations {
+    use refinery::embed_migrations;
+    embed_migrations!("migrations/postgres");
+}
+
+/// Current schema version this build expects (highest embedded
+/// migration; both backends share the numbering).
+pub fn latest_version() -> i64 {
+    let sqlite = sqlite_migrations::migrations::runner()
+        .get_migrations()
+        .iter()
+        .map(|migration| migration.version() as i64)
+        .max()
+        .unwrap_or(0);
+    let postgres = postgres_migrations::migrations::runner()
+        .get_migrations()
+        .iter()
+        .map(|migration| migration.version() as i64)
+        .max()
+        .unwrap_or(0);
+    debug_assert_eq!(sqlite, postgres, "backend migration numbering diverged");
+    sqlite.max(postgres)
+}
+
+fn runner_sqlite() -> Runner {
+    sqlite_migrations::migrations::runner().set_grouped(true)
+}
+
+fn runner_postgres() -> Runner {
+    postgres_migrations::migrations::runner().set_grouped(true)
+}
+
+fn map_err(err: refinery::Error) -> StoreError {
+    StoreError::Open(format!("database migration failed: {err}"))
+}
+
+fn guard_not_newer(old_version: i64) -> StoreResult<()> {
+    let latest = latest_version();
+    if old_version > latest {
+        return Err(StoreError::Open(format!(
+            "database schema version {old_version} is newer than this \
+             build supports ({latest}); upgrade the server"
+        )));
     }
     Ok(())
+}
+
+/// Apply every pending SQLite migration. Safe to call on every open.
+pub fn migrate_sqlite(conn: &mut Connection) -> StoreResult<()> {
+    let old_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    guard_not_newer(old_version)?;
+    if old_version > 0 && sqlite_history_count(conn)? == 0 {
+        // Pre-refinery database: baseline V1..=old_version into the
+        // history table without re-running their SQL.
+        runner_sqlite()
+            .set_target(Target::FakeVersion(old_version as i32))
+            .run(conn)
+            .map_err(map_err)?;
+    }
+    runner_sqlite().run(conn).map_err(map_err)?;
+    // Keep the legacy marker in sync (older binaries, backup checks).
+    let version = sqlite_schema_version(conn)?;
+    conn.execute_batch(&format!("PRAGMA user_version = {version}"))?;
+    Ok(())
+}
+
+/// Highest applied migration version, from refinery history when
+/// present, else the legacy `user_version` marker.
+pub fn sqlite_schema_version(conn: &Connection) -> StoreResult<i64> {
+    if table_exists_sqlite(conn, "refinery_schema_history")? {
+        let version: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM refinery_schema_history",
+            [],
+            |row| row.get(0),
+        )?;
+        if version > 0 {
+            return Ok(version);
+        }
+    }
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+fn sqlite_history_count(conn: &Connection) -> StoreResult<i64> {
+    if !table_exists_sqlite(conn, "refinery_schema_history")? {
+        return Ok(0);
+    }
+    Ok(
+        conn.query_row("SELECT COUNT(*) FROM refinery_schema_history", [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
+fn table_exists_sqlite(conn: &Connection, name: &str) -> StoreResult<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [name],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+/// Apply every pending PostgreSQL migration. Concurrent first
+/// starts serialize on an advisory lock held for the whole run.
+pub fn migrate_postgres(client: &mut PgClient) -> StoreResult<()> {
+    client.batch_execute(
+        "CREATE TABLE IF NOT EXISTS zk_schema_migrations (
+             version BIGINT PRIMARY KEY,
+             applied_at TEXT NOT NULL
+         )",
+    )?;
+    client.execute("SELECT pg_advisory_lock(727272)", &[])?;
+    let result = migrate_postgres_locked(client);
+    let _ = client.execute("SELECT pg_advisory_unlock(727272)", &[]);
+    result
+}
+
+fn migrate_postgres_locked(client: &mut PgClient) -> StoreResult<()> {
+    let old_version: i64 = client
+        .query_one(
+            "SELECT COALESCE(MAX(version), 0) FROM zk_schema_migrations",
+            &[],
+        )?
+        .get(0);
+    guard_not_newer(old_version)?;
+    if old_version > 0 && postgres_history_count(client)? == 0 {
+        runner_postgres()
+            .set_target(Target::FakeVersion(old_version as i32))
+            .run(client)
+            .map_err(map_err)?;
+    }
+    runner_postgres().run(client).map_err(map_err)?;
+    // Keep the legacy marker in sync (older binaries).
+    let version = postgres_schema_version(client)?;
+    for applied in 1..=version {
+        client.execute(
+            "INSERT INTO zk_schema_migrations (version, applied_at) \
+             VALUES ($1, $2) ON CONFLICT (version) DO NOTHING",
+            &[
+                &applied,
+                &crate::now_utc() as &(dyn postgres::types::ToSql + Sync),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Highest applied migration version, from refinery history when
+/// present, else the legacy `zk_schema_migrations` marker.
+pub fn postgres_schema_version(client: &mut PgClient) -> StoreResult<i64> {
+    let history: Option<i64> = client
+        .query_one(
+            "SELECT CASE WHEN to_regclass('refinery_schema_history') IS NULL \
+             THEN NULL ELSE (SELECT COALESCE(MAX(version), 0) \
+             FROM refinery_schema_history) END",
+            &[],
+        )?
+        .get(0);
+    if let Some(version) = history {
+        if version > 0 {
+            return Ok(version);
+        }
+    }
+    let legacy_exists: bool = client
+        .query_one(
+            "SELECT to_regclass('zk_schema_migrations') IS NOT NULL",
+            &[],
+        )?
+        .get(0);
+    if !legacy_exists {
+        return Ok(0);
+    }
+    Ok(client
+        .query_one(
+            "SELECT COALESCE(MAX(version), 0) FROM zk_schema_migrations",
+            &[],
+        )?
+        .get(0))
+}
+
+fn postgres_history_count(client: &mut PgClient) -> StoreResult<i64> {
+    let count: Option<i64> = client
+        .query_one(
+            "SELECT CASE WHEN to_regclass('refinery_schema_history') IS NULL \
+             THEN NULL ELSE (SELECT COUNT(*) FROM refinery_schema_history) END",
+            &[],
+        )?
+        .get(0);
+    Ok(count.unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_migration_numbering_matches() {
+        let versions = |runner: Runner| {
+            let mut versions: Vec<i64> = runner
+                .get_migrations()
+                .iter()
+                .map(|migration| migration.version() as i64)
+                .collect();
+            versions.sort_unstable();
+            versions
+        };
+        assert_eq!(versions(runner_sqlite()), versions(runner_postgres()));
+        assert_eq!(latest_version(), 3);
+    }
 }

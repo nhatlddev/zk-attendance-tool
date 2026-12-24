@@ -117,6 +117,30 @@ fn postgres_migrations_idempotent_and_user_crud() {
         assert!(store.revoke_api_key(key.id, "admin").unwrap());
         assert!(store.api_key_by_hash("key-hash").unwrap().is_none());
 
+        // Pre-refinery baseline: drop the history table (legacy
+        // zk_schema_migrations marker stays at v3) and reopen; the
+        // history must be reseeded without re-running SQL or
+        // losing the admin account.
+        {
+            let mut raw = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+            raw.batch_execute("DROP TABLE refinery_schema_history")
+                .unwrap();
+        }
+        let store = Store::open_postgres(&url).unwrap();
+        assert_eq!(
+            store.schema_version().unwrap(),
+            zk_store::migrations::latest_version()
+        );
+        assert!(store.user_by_username("admin").unwrap().is_some());
+        {
+            let mut raw = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+            let count: i64 = raw
+                .query_one("SELECT COUNT(*) FROM refinery_schema_history", &[])
+                .unwrap()
+                .get(0);
+            assert_eq!(count, 3);
+        }
+
         // Backup/restore are SQLite-only, with a typed error.
         assert!(matches!(
             store.backup_bytes(),

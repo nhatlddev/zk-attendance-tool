@@ -44,7 +44,7 @@ impl SqliteStore {
         if wal {
             conn.execute_batch("PRAGMA journal_mode = WAL;")?;
         }
-        migrations::migrate(conn)
+        migrations::migrate_sqlite(conn)
     }
 
     pub(crate) fn lock(&self) -> StoreResult<MutexGuard<'_, Connection>> {
@@ -53,7 +53,7 @@ impl SqliteStore {
 
     pub fn schema_version(&self) -> StoreResult<i64> {
         let conn = self.lock()?;
-        Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+        migrations::sqlite_schema_version(&conn)
     }
 
     pub fn describe(&self) -> String {

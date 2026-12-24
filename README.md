@@ -94,7 +94,7 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  │   lib.rs  · error.rs  · model.rs  · net.rs  · event.rs
 │  │   scan.rs  · session.rs  · store.rs        (8 unit tests)
 │  ├─ zk-store/  # SQLite/PostgreSQL persistence (repository API, migrations, reports)
-│  │   model.rs  · error.rs  · migrations.rs  · store/
+│  │   model.rs  · error.rs  · migrations.rs  · migrations/{sqlite,postgres}/V<n>__*.sql  · store/
 │  ├─ zk-api/    # HTTP API server + dashboard, axum + auth (lib `zk_api` + bin `zk-api`, 59 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
 │  │   http/  · application/  · ports/  · infrastructure/  · assets/ (built web UI + OpenAPI)
