@@ -25,7 +25,7 @@ impl SqliteStore {
             let mut stmt = tx.prepare(
                 "INSERT OR IGNORE INTO attendance_records \
                  (device_ip, device_port, user_id_on_device, timestamp, status, punch, source, \
-                  created_at, updated_at, created_by, updated_by) \
+                  created_at, modified_at, created_by, modified_by) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?9)",
             )?;
             for record in records {
@@ -81,8 +81,8 @@ impl SqliteStore {
         )?;
         let mut stmt = conn.prepare(&format!(
             "SELECT a.device_ip, a.device_port, a.user_id_on_device, e.name AS user_name, \
-                    a.timestamp, a.status, a.punch, a.source, a.created_at, a.updated_at, \
-                    a.created_by, a.updated_by \
+                    a.timestamp, a.status, a.punch, a.source, a.created_at, a.modified_at, \
+                    a.created_by, a.modified_by \
              FROM attendance_records a \
              LEFT JOIN employees e \
                ON e.device_ip = a.device_ip AND e.device_port = a.device_port \
@@ -111,9 +111,9 @@ impl SqliteStore {
                     punch: row.get::<_, i64>("punch")? as u8,
                     source: row.get("source")?,
                     created_at: row.get("created_at")?,
-                    updated_at: row.get("updated_at")?,
+                    modified_at: row.get("modified_at")?,
                     created_by: row.get("created_by")?,
-                    updated_by: row.get("updated_by")?,
+                    modified_by: row.get("modified_by")?,
                 })
             },
         )?;

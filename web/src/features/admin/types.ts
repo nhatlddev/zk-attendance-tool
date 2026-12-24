@@ -13,9 +13,9 @@ export interface ApiKey {
   name: string;
   role: Role;
   created_at: string;
-  updated_at: string;
+  modified_at: string;
   created_by: string;
-  updated_by: string;
+  modified_by: string;
   last_used_at: string | null;
   revoked: boolean;
 }
@@ -27,7 +27,7 @@ export interface AuditEntry {
   action: string;
   detail: string;
   created_at: string;
-  updated_at: string;
+  modified_at: string;
   created_by: string;
-  updated_by: string;
+  modified_by: string;
 }

@@ -13,9 +13,9 @@ export interface StoredDevice {
   last_sync_at: string | null;
   last_error: string | null;
   created_at: string;
-  updated_at: string;
+  modified_at: string;
   created_by: string;
-  updated_by: string;
+  modified_by: string;
 }
 
 export interface StatusEvent {
@@ -26,9 +26,9 @@ export interface StatusEvent {
   ts: string;
   detail: string;
   created_at: string;
-  updated_at: string;
+  modified_at: string;
   created_by: string;
-  updated_by: string;
+  modified_by: string;
 }
 
 export interface SyncResult {

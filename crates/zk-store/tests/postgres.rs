@@ -87,7 +87,7 @@ fn postgres_migrations_idempotent_and_user_crud() {
         assert!(admin.id > 0);
         // Audit columns (migration v3): actor + UTC timestamps.
         assert_eq!(admin.created_by, "admin");
-        assert_eq!(admin.updated_by, "admin");
+        assert_eq!(admin.modified_by, "admin");
         assert!(admin.created_at.ends_with('Z'));
         let err = store
             .create_user("admin", "hash-x", Role::Viewer, "admin")
@@ -111,7 +111,7 @@ fn postgres_migrations_idempotent_and_user_crud() {
         );
         store.touch_api_key(key.id, "api-key:ci").unwrap();
         assert_eq!(
-            store.api_key_by_id(key.id).unwrap().unwrap().updated_by,
+            store.api_key_by_id(key.id).unwrap().unwrap().modified_by,
             "api-key:ci"
         );
         assert!(store.revoke_api_key(key.id, "admin").unwrap());

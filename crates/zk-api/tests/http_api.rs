@@ -721,7 +721,7 @@ async fn setup_login_me_logout_flow() {
         .await;
     assert_eq!(login.status, StatusCode::OK);
     let token = login.json()["token"].as_str().unwrap().to_string();
-    let bearer = token;
+    let bearer = format!("Bearer {token}");
 
     // Bearer and cookie both authenticate; /me reports the account.
     let me = app
@@ -1634,7 +1634,7 @@ async fn timezone_header_converts_audit_timestamps() {
     let user = &response.json()["users"][0];
     assert!(user["created_at"].as_str().unwrap().ends_with('Z'));
     assert_eq!(user["created_by"], "admin");
-    assert_eq!(user["updated_by"], "admin");
+    assert_eq!(user["modified_by"], "admin");
 
     // Asia/Bangkok: same instant at +07:00.
     let response = app

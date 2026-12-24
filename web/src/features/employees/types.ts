@@ -5,7 +5,7 @@ export interface Employee {
   name: string;
   privilege: number;
   created_at: string;
-  updated_at: string;
+  modified_at: string;
   created_by: string;
-  updated_by: string;
+  modified_by: string;
 }

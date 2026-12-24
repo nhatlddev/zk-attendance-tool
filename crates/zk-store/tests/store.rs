@@ -350,33 +350,34 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute_batch(
-            "ALTER TABLE users DROP COLUMN updated_at;
+            "ALTER TABLE users DROP COLUMN modified_at;
              ALTER TABLE users DROP COLUMN created_by;
-             ALTER TABLE users DROP COLUMN updated_by;
-             ALTER TABLE sessions DROP COLUMN updated_at;
+             ALTER TABLE users DROP COLUMN modified_by;
+             ALTER TABLE sessions DROP COLUMN modified_at;
              ALTER TABLE sessions DROP COLUMN created_by;
-             ALTER TABLE sessions DROP COLUMN updated_by;
-             ALTER TABLE api_keys DROP COLUMN updated_at;
+             ALTER TABLE sessions DROP COLUMN modified_by;
+             ALTER TABLE api_keys DROP COLUMN modified_at;
              ALTER TABLE api_keys DROP COLUMN created_by;
-             ALTER TABLE api_keys DROP COLUMN updated_by;
+             ALTER TABLE api_keys DROP COLUMN modified_by;
              ALTER TABLE devices DROP COLUMN created_at;
-             ALTER TABLE devices DROP COLUMN updated_at;
+             ALTER TABLE devices DROP COLUMN modified_at;
              ALTER TABLE devices DROP COLUMN created_by;
-             ALTER TABLE devices DROP COLUMN updated_by;
+             ALTER TABLE devices DROP COLUMN modified_by;
+             ALTER TABLE employees RENAME COLUMN modified_at TO updated_at;
              ALTER TABLE employees DROP COLUMN created_at;
              ALTER TABLE employees DROP COLUMN created_by;
-             ALTER TABLE employees DROP COLUMN updated_by;
-             ALTER TABLE attendance_records DROP COLUMN updated_at;
+             ALTER TABLE employees DROP COLUMN modified_by;
+             ALTER TABLE attendance_records DROP COLUMN modified_at;
              ALTER TABLE attendance_records DROP COLUMN created_by;
-             ALTER TABLE attendance_records DROP COLUMN updated_by;
+             ALTER TABLE attendance_records DROP COLUMN modified_by;
              ALTER TABLE audit_log DROP COLUMN created_at;
-             ALTER TABLE audit_log DROP COLUMN updated_at;
+             ALTER TABLE audit_log DROP COLUMN modified_at;
              ALTER TABLE audit_log DROP COLUMN created_by;
-             ALTER TABLE audit_log DROP COLUMN updated_by;
+             ALTER TABLE audit_log DROP COLUMN modified_by;
              ALTER TABLE device_status_events DROP COLUMN created_at;
-             ALTER TABLE device_status_events DROP COLUMN updated_at;
+             ALTER TABLE device_status_events DROP COLUMN modified_at;
              ALTER TABLE device_status_events DROP COLUMN created_by;
-             ALTER TABLE device_status_events DROP COLUMN updated_by;
+             ALTER TABLE device_status_events DROP COLUMN modified_by;
              PRAGMA user_version = 2;",
         )
         .unwrap();
@@ -385,12 +386,12 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
         let store = Store::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), 3);
         let user = store.user_by_username("admin").unwrap().unwrap();
-        assert_eq!(user.updated_at, user.created_at);
+        assert_eq!(user.modified_at, user.created_at);
         assert_eq!(user.created_by, "system");
-        assert_eq!(user.updated_by, "system");
+        assert_eq!(user.modified_by, "system");
         let device = store.list_devices().unwrap().remove(0);
         assert_eq!(device.created_at, device.first_seen);
-        assert_eq!(device.updated_at, device.last_seen);
+        assert_eq!(device.modified_at, device.last_seen);
         assert_eq!(device.created_by, "system");
         let (entries, _) = store.list_audit(10, 0).unwrap();
         assert_eq!(entries[0].created_at, entries[0].ts);
@@ -412,8 +413,8 @@ fn audit_columns_track_actor_on_insert_and_update() {
         .create_user("admin", "hash", Role::Admin, "setup")
         .unwrap();
     assert_eq!(user.created_by, "setup");
-    assert_eq!(user.updated_by, "setup");
-    assert_eq!(user.created_at, user.updated_at);
+    assert_eq!(user.modified_by, "setup");
+    assert_eq!(user.created_at, user.modified_at);
     assert!(
         user.created_at.ends_with('Z'),
         "UTC RFC3339: {}",
@@ -426,11 +427,11 @@ fn audit_columns_track_actor_on_insert_and_update() {
     assert_eq!(key.created_by, "admin");
     store.touch_api_key(key.id, "api-key:payroll").unwrap();
     let key = store.api_key_by_id(key.id).unwrap().unwrap();
-    assert_eq!(key.updated_by, "api-key:payroll");
+    assert_eq!(key.modified_by, "api-key:payroll");
     assert!(key.last_used_at.is_some());
     assert!(store.revoke_api_key(key.id, "admin").unwrap());
     let key = store.api_key_by_id(key.id).unwrap().unwrap();
-    assert_eq!(key.updated_by, "admin");
+    assert_eq!(key.modified_by, "admin");
     assert_eq!(key.created_by, "admin");
 
     store
@@ -454,7 +455,7 @@ fn audit_columns_track_actor_on_insert_and_update() {
         .unwrap()
         .remove(0);
     assert_eq!(employee.created_by, "admin");
-    assert_eq!(employee.updated_by, "system");
+    assert_eq!(employee.modified_by, "system");
 
     store
         .insert_attendance(&[record("1", "2026-12-23 08:01:00", 0)], "admin")
@@ -719,29 +720,30 @@ fn restore_upgrades_older_schema() {
          ALTER TABLE devices DROP COLUMN status;
          ALTER TABLE devices DROP COLUMN last_sync_at;
          ALTER TABLE devices DROP COLUMN last_error;
-         ALTER TABLE users DROP COLUMN updated_at;
+         ALTER TABLE users DROP COLUMN modified_at;
          ALTER TABLE users DROP COLUMN created_by;
-         ALTER TABLE users DROP COLUMN updated_by;
-         ALTER TABLE sessions DROP COLUMN updated_at;
+         ALTER TABLE users DROP COLUMN modified_by;
+         ALTER TABLE sessions DROP COLUMN modified_at;
          ALTER TABLE sessions DROP COLUMN created_by;
-         ALTER TABLE sessions DROP COLUMN updated_by;
-         ALTER TABLE api_keys DROP COLUMN updated_at;
+         ALTER TABLE sessions DROP COLUMN modified_by;
+         ALTER TABLE api_keys DROP COLUMN modified_at;
          ALTER TABLE api_keys DROP COLUMN created_by;
-         ALTER TABLE api_keys DROP COLUMN updated_by;
+         ALTER TABLE api_keys DROP COLUMN modified_by;
          ALTER TABLE devices DROP COLUMN created_at;
-         ALTER TABLE devices DROP COLUMN updated_at;
+         ALTER TABLE devices DROP COLUMN modified_at;
          ALTER TABLE devices DROP COLUMN created_by;
-         ALTER TABLE devices DROP COLUMN updated_by;
-         ALTER TABLE employees DROP COLUMN created_at;
+         ALTER TABLE devices DROP COLUMN modified_by;
+         ALTER TABLE employees RENAME COLUMN modified_at TO updated_at;
+             ALTER TABLE employees DROP COLUMN created_at;
          ALTER TABLE employees DROP COLUMN created_by;
-         ALTER TABLE employees DROP COLUMN updated_by;
-         ALTER TABLE attendance_records DROP COLUMN updated_at;
+         ALTER TABLE employees DROP COLUMN modified_by;
+         ALTER TABLE attendance_records DROP COLUMN modified_at;
          ALTER TABLE attendance_records DROP COLUMN created_by;
-         ALTER TABLE attendance_records DROP COLUMN updated_by;
+         ALTER TABLE attendance_records DROP COLUMN modified_by;
          ALTER TABLE audit_log DROP COLUMN created_at;
-         ALTER TABLE audit_log DROP COLUMN updated_at;
+         ALTER TABLE audit_log DROP COLUMN modified_at;
          ALTER TABLE audit_log DROP COLUMN created_by;
-         ALTER TABLE audit_log DROP COLUMN updated_by;
+         ALTER TABLE audit_log DROP COLUMN modified_by;
          PRAGMA user_version = 1;",
     );
 

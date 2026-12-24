@@ -127,11 +127,11 @@
       ],
       "type": "string"
      },
-     "updated_at": {
+     "modified_at": {
       "format": "date-time",
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      },
      "username": {
@@ -144,9 +144,9 @@
      "role",
      "created_at",
      "disabled",
-     "updated_at",
+     "modified_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },
@@ -179,11 +179,11 @@
       ],
       "type": "string"
      },
-     "updated_at": {
+     "modified_at": {
       "format": "date-time",
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      }
     },
@@ -194,9 +194,9 @@
      "created_at",
      "last_used_at",
      "revoked",
-     "updated_at",
+     "modified_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },
@@ -312,11 +312,11 @@
      "ts": {
       "type": "string"
      },
-     "updated_at": {
+     "modified_at": {
       "format": "date-time",
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      }
     },
@@ -327,9 +327,9 @@
      "action",
      "detail",
      "created_at",
-     "updated_at",
+     "modified_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },
@@ -622,19 +622,19 @@
      "ts": {
       "type": "string"
      },
-     "updated_at": {
+     "modified_at": {
       "format": "date-time",
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      }
     },
     "required": [
      "created_at",
-     "updated_at",
+     "modified_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },
@@ -661,10 +661,10 @@
       "format": "int64",
       "type": "integer"
      },
-     "updated_at": {
+     "modified_at": {
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      },
      "user_id_on_device": {
@@ -677,10 +677,10 @@
      "user_id_on_device",
      "name",
      "privilege",
-     "updated_at",
+     "modified_at",
      "created_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },
@@ -1103,11 +1103,11 @@
       "example": "2026-12-23 08:01:00",
       "type": "string"
      },
-     "updated_at": {
+     "modified_at": {
       "format": "date-time",
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      },
      "user_id_on_device": {
@@ -1127,9 +1127,9 @@
      "punch",
      "source",
      "created_at",
-     "updated_at",
+     "modified_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },
@@ -1223,11 +1223,11 @@
       ],
       "type": "string"
      },
-     "updated_at": {
+     "modified_at": {
       "format": "date-time",
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      },
      "users_count": {
@@ -1241,9 +1241,9 @@
      "first_seen",
      "last_seen",
      "created_at",
-     "updated_at",
+     "modified_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },
@@ -1414,11 +1414,11 @@
      "name": {
       "type": "string"
      },
-     "updated_at": {
+     "modified_at": {
       "format": "date-time",
       "type": "string"
      },
-     "updated_by": {
+     "modified_by": {
       "type": "string"
      },
      "user_id": {
@@ -1429,9 +1429,9 @@
      "user_id",
      "name",
      "created_at",
-     "updated_at",
+     "modified_at",
      "created_by",
-     "updated_by"
+     "modified_by"
     ],
     "type": "object"
    },

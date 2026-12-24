@@ -18,7 +18,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 - Professional audit columns on every table (`created_at`,
-  `updated_at`, `created_by`, `updated_by`, schema v3 on SQLite and
+  `modified_at`, `created_by`, `modified_by`, schema v3 on SQLite and
   PostgreSQL, backfilled on upgrade) with the acting user recorded
   on every write (`system` for background sync/live/startup).
   Audit/system timestamps are stored in UTC; clients send

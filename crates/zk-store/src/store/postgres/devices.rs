@@ -25,9 +25,9 @@ fn device_from_row(row: &Row) -> StoredDevice {
         last_sync_at: row.get("last_sync_at"),
         last_error: row.get("last_error"),
         created_at: row.get("created_at"),
-        updated_at: row.get("updated_at"),
+        modified_at: row.get("modified_at"),
         created_by: row.get("created_by"),
-        updated_by: row.get("updated_by"),
+        modified_by: row.get("modified_by"),
     }
 }
 
@@ -37,7 +37,7 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 
 const DEVICE_COLUMNS: &str = "ip, port, serial, name, model, firmware, users_count, \
     records_count, first_seen, last_seen, status, last_sync_at, last_error, \
-    created_at, updated_at, created_by, updated_by";
+    created_at, modified_at, created_by, modified_by";
 
 impl PgStore {
     pub fn upsert_device(&self, device: &DeviceUpsert, actor: &str) -> StoreResult<()> {
@@ -53,7 +53,7 @@ impl PgStore {
         tx.execute(
             "INSERT INTO devices (ip, port, serial, name, model, firmware, \
                                   users_count, records_count, first_seen, last_seen, status, \
-                                  created_at, updated_at, created_by, updated_by) \
+                                  created_at, modified_at, created_by, modified_by) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, 'online', $9, $9, $10, $10) \
              ON CONFLICT (ip, port) DO UPDATE SET \
                 serial = COALESCE(EXCLUDED.serial, devices.serial), \
@@ -63,7 +63,7 @@ impl PgStore {
                 users_count = COALESCE(EXCLUDED.users_count, devices.users_count), \
                 records_count = COALESCE(EXCLUDED.records_count, devices.records_count), \
                 last_seen = EXCLUDED.last_seen, status = 'online', last_error = NULL, \
-                updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
+                modified_at = EXCLUDED.modified_at, modified_by = EXCLUDED.modified_by",
             &[
                 &device.ip,
                 &i32::from(device.port),
@@ -80,7 +80,7 @@ impl PgStore {
         if previous.as_deref() != Some("online") {
             tx.execute(
                 "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail, \
-                                                   created_at, updated_at, created_by, updated_by) \
+                                                   created_at, modified_at, created_by, modified_by) \
                  VALUES ($1, $2, 'online', $3, 'device answered', $3, $3, $4, $4)",
                 &[&device.ip, &i32::from(device.port), &now, &actor],
             )?;
@@ -94,7 +94,7 @@ impl PgStore {
         let now = now_utc();
         client.execute(
             "INSERT INTO devices (ip, port, first_seen, last_seen, \
-                                  created_at, updated_at, created_by, updated_by) \
+                                  created_at, modified_at, created_by, modified_by) \
              VALUES ($1, $2, $3, $3, $3, $3, $4, $4) \
              ON CONFLICT (ip, port) DO NOTHING",
             &[&ip, &i32::from(port), &now, &actor],
@@ -115,7 +115,7 @@ impl PgStore {
         let now = now_utc();
         tx.execute(
             "INSERT INTO devices (ip, port, first_seen, last_seen, \
-                                  created_at, updated_at, created_by, updated_by) \
+                                  created_at, modified_at, created_by, modified_by) \
              VALUES ($1, $2, $3, $3, $3, $3, $4, $4) \
              ON CONFLICT (ip, port) DO NOTHING",
             &[&ip, &i32::from(port), &now, &actor],
@@ -130,16 +130,16 @@ impl PgStore {
         match status {
             DeviceStatus::Online => tx.execute(
                 "UPDATE devices SET status = 'online', last_seen = $3, last_error = NULL, \
-                        updated_at = $3, updated_by = $4 WHERE ip = $1 AND port = $2",
+                        modified_at = $3, modified_by = $4 WHERE ip = $1 AND port = $2",
                 &[&ip, &i32::from(port), &now, &actor],
             )?,
             DeviceStatus::Offline => tx.execute(
                 "UPDATE devices SET status = 'offline', last_error = $3, \
-                        updated_at = $4, updated_by = $5 WHERE ip = $1 AND port = $2",
+                        modified_at = $4, modified_by = $5 WHERE ip = $1 AND port = $2",
                 &[&ip, &i32::from(port), &detail, &now, &actor],
             )?,
             DeviceStatus::Unknown => tx.execute(
-                "UPDATE devices SET status = 'unknown', updated_at = $3, updated_by = $4 \
+                "UPDATE devices SET status = 'unknown', modified_at = $3, modified_by = $4 \
                  WHERE ip = $1 AND port = $2",
                 &[&ip, &i32::from(port), &now, &actor],
             )?,
@@ -147,7 +147,7 @@ impl PgStore {
         if transitioned {
             tx.execute(
                 "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail, \
-                                                   created_at, updated_at, created_by, updated_by) \
+                                                   created_at, modified_at, created_by, modified_by) \
                  VALUES ($1, $2, $3, $4, $5, $4, $4, $6, $6)",
                 &[
                     &ip,
@@ -175,7 +175,7 @@ impl PgStore {
         let now = now_utc();
         tx.execute(
             "INSERT INTO devices (ip, port, first_seen, last_seen, \
-                                  created_at, updated_at, created_by, updated_by) \
+                                  created_at, modified_at, created_by, modified_by) \
              VALUES ($1, $2, $3, $3, $3, $3, $4, $4) \
              ON CONFLICT (ip, port) DO NOTHING",
             &[&ip, &i32::from(port), &now, &actor],
@@ -193,21 +193,21 @@ impl PgStore {
         if error.is_none() {
             tx.execute(
                 "UPDATE devices SET status = 'online', last_seen = $3, last_sync_at = $3, \
-                        last_error = NULL, updated_at = $3, updated_by = $4 \
+                        last_error = NULL, modified_at = $3, modified_by = $4 \
                  WHERE ip = $1 AND port = $2",
                 &[&ip, &i32::from(port), &now, &actor],
             )?;
         } else {
             tx.execute(
                 "UPDATE devices SET status = 'offline', last_sync_at = $3, last_error = $4, \
-                        updated_at = $3, updated_by = $5 WHERE ip = $1 AND port = $2",
+                        modified_at = $3, modified_by = $5 WHERE ip = $1 AND port = $2",
                 &[&ip, &i32::from(port), &now, &detail, &actor],
             )?;
         }
         if previous != status {
             tx.execute(
                 "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail, \
-                                                   created_at, updated_at, created_by, updated_by) \
+                                                   created_at, modified_at, created_by, modified_by) \
                  VALUES ($1, $2, $3, $4, $5, $4, $4, $6, $6)",
                 &[&ip, &i32::from(port), &status, &now, &detail, &actor],
             )?;
@@ -234,7 +234,7 @@ impl PgStore {
         let events = client
             .query(
                 "SELECT id, device_ip, device_port, status, ts, detail, \
-                        created_at, updated_at, created_by, updated_by \
+                        created_at, modified_at, created_by, modified_by \
                  FROM device_status_events \
                  WHERE device_ip = $1 AND device_port = $2 \
                  ORDER BY id DESC LIMIT $3 OFFSET $4",
@@ -249,9 +249,9 @@ impl PgStore {
                 ts: row.get("ts"),
                 detail: row.get("detail"),
                 created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
+                modified_at: row.get("modified_at"),
                 created_by: row.get("created_by"),
-                updated_by: row.get("updated_by"),
+                modified_by: row.get("modified_by"),
             })
             .collect();
         Ok((events, total))
@@ -284,11 +284,11 @@ impl PgStore {
         let now = now_utc();
         let stmt = tx.prepare(
             "INSERT INTO employees (device_ip, device_port, user_id_on_device, name, \
-                                    created_at, updated_at, created_by, updated_by) \
+                                    created_at, modified_at, created_by, modified_by) \
              VALUES ($1, $2, $3, $4, $5, $5, $6, $6) \
              ON CONFLICT (device_ip, device_port, user_id_on_device) DO UPDATE SET \
-                name = EXCLUDED.name, updated_at = EXCLUDED.updated_at, \
-                updated_by = EXCLUDED.updated_by",
+                name = EXCLUDED.name, modified_at = EXCLUDED.modified_at, \
+                modified_by = EXCLUDED.modified_by",
         )?;
         for (user_id, name) in employees {
             tx.execute(
@@ -312,7 +312,7 @@ impl PgStore {
         Ok(client
             .query(
                 "SELECT device_ip, device_port, user_id_on_device, name, privilege, \
-                        created_at, updated_at, created_by, updated_by \
+                        created_at, modified_at, created_by, modified_by \
                  FROM employees WHERE device_ip = $1 AND device_port = $2 \
                  ORDER BY user_id_on_device",
                 &[&device_ip, &i32::from(device_port)],
@@ -325,9 +325,9 @@ impl PgStore {
                 name: row.get("name"),
                 privilege: i64::from(row.get::<_, i32>("privilege")),
                 created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
+                modified_at: row.get("modified_at"),
                 created_by: row.get("created_by"),
-                updated_by: row.get("updated_by"),
+                modified_by: row.get("modified_by"),
             })
             .collect())
     }

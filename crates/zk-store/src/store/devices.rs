@@ -25,9 +25,9 @@ fn device_from_row(row: &Row<'_>) -> rusqlite::Result<StoredDevice> {
         last_sync_at: row.get("last_sync_at")?,
         last_error: row.get("last_error")?,
         created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        modified_at: row.get("modified_at")?,
         created_by: row.get("created_by")?,
-        updated_by: row.get("updated_by")?,
+        modified_by: row.get("modified_by")?,
     })
 }
 
@@ -55,7 +55,7 @@ impl SqliteStore {
         tx.execute(
             "INSERT INTO devices (ip, port, serial, name, model, firmware, \
                                   users_count, records_count, first_seen, last_seen, status, \
-                                  created_at, updated_at, created_by, updated_by) \
+                                  created_at, modified_at, created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, 'online', ?9, ?9, ?10, ?10) \
              ON CONFLICT(ip, port) DO UPDATE SET \
                 serial = COALESCE(excluded.serial, devices.serial), \
@@ -65,7 +65,7 @@ impl SqliteStore {
                 users_count = COALESCE(excluded.users_count, devices.users_count), \
                 records_count = COALESCE(excluded.records_count, devices.records_count), \
                 last_seen = excluded.last_seen, status = 'online', last_error = NULL, \
-                updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                modified_at = excluded.modified_at, modified_by = excluded.modified_by",
             params![
                 device.ip,
                 i64::from(device.port),
@@ -82,7 +82,7 @@ impl SqliteStore {
         if previous.as_deref() != Some("online") {
             tx.execute(
                 "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail, \
-                                                   created_at, updated_at, created_by, updated_by) \
+                                                   created_at, modified_at, created_by, modified_by) \
                  VALUES (?1, ?2, 'online', ?3, 'device answered', ?3, ?3, ?4, ?4)",
                 params![device.ip, i64::from(device.port), now, actor],
             )?;
@@ -98,7 +98,7 @@ impl SqliteStore {
         let now = now_utc();
         conn.execute(
             "INSERT OR IGNORE INTO devices (ip, port, first_seen, last_seen, \
-                                            created_at, updated_at, created_by, updated_by) \
+                                            created_at, modified_at, created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?3, ?3, ?3, ?4, ?4)",
             params![ip, i64::from(port), now, actor],
         )?;
@@ -120,7 +120,7 @@ impl SqliteStore {
         let now = now_utc();
         tx.execute(
             "INSERT OR IGNORE INTO devices (ip, port, first_seen, last_seen, \
-                                            created_at, updated_at, created_by, updated_by) \
+                                            created_at, modified_at, created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?3, ?3, ?3, ?4, ?4)",
             params![ip, i64::from(port), now, actor],
         )?;
@@ -133,16 +133,16 @@ impl SqliteStore {
         match status {
             DeviceStatus::Online => tx.execute(
                 "UPDATE devices SET status = 'online', last_seen = ?3, last_error = NULL, \
-                        updated_at = ?3, updated_by = ?4 WHERE ip = ?1 AND port = ?2",
+                        modified_at = ?3, modified_by = ?4 WHERE ip = ?1 AND port = ?2",
                 params![ip, i64::from(port), now, actor],
             )?,
             DeviceStatus::Offline => tx.execute(
                 "UPDATE devices SET status = 'offline', last_error = ?3, \
-                        updated_at = ?4, updated_by = ?5 WHERE ip = ?1 AND port = ?2",
+                        modified_at = ?4, modified_by = ?5 WHERE ip = ?1 AND port = ?2",
                 params![ip, i64::from(port), detail, now, actor],
             )?,
             DeviceStatus::Unknown => tx.execute(
-                "UPDATE devices SET status = 'unknown', updated_at = ?3, updated_by = ?4 \
+                "UPDATE devices SET status = 'unknown', modified_at = ?3, modified_by = ?4 \
                  WHERE ip = ?1 AND port = ?2",
                 params![ip, i64::from(port), now, actor],
             )?,
@@ -150,7 +150,7 @@ impl SqliteStore {
         if transitioned {
             tx.execute(
                 "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail, \
-                                                   created_at, updated_at, created_by, updated_by) \
+                                                   created_at, modified_at, created_by, modified_by) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?4, ?4, ?6, ?6)",
                 params![ip, i64::from(port), status.as_str(), now, detail, actor],
             )?;
@@ -174,7 +174,7 @@ impl SqliteStore {
         let now = now_utc();
         tx.execute(
             "INSERT OR IGNORE INTO devices (ip, port, first_seen, last_seen, \
-                                            created_at, updated_at, created_by, updated_by) \
+                                            created_at, modified_at, created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?3, ?3, ?3, ?4, ?4)",
             params![ip, i64::from(port), now, actor],
         )?;
@@ -190,21 +190,21 @@ impl SqliteStore {
         if error.is_none() {
             tx.execute(
                 "UPDATE devices SET status = 'online', last_seen = ?3, last_sync_at = ?3, \
-                        last_error = NULL, updated_at = ?3, updated_by = ?4 \
+                        last_error = NULL, modified_at = ?3, modified_by = ?4 \
                  WHERE ip = ?1 AND port = ?2",
                 params![ip, i64::from(port), now, actor],
             )?;
         } else {
             tx.execute(
                 "UPDATE devices SET status = 'offline', last_sync_at = ?3, last_error = ?4, \
-                        updated_at = ?3, updated_by = ?5 WHERE ip = ?1 AND port = ?2",
+                        modified_at = ?3, modified_by = ?5 WHERE ip = ?1 AND port = ?2",
                 params![ip, i64::from(port), now, detail, actor],
             )?;
         }
         if previous != status {
             tx.execute(
                 "INSERT INTO device_status_events (device_ip, device_port, status, ts, detail, \
-                                                   created_at, updated_at, created_by, updated_by) \
+                                                   created_at, modified_at, created_by, modified_by) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?4, ?4, ?6, ?6)",
                 params![ip, i64::from(port), status, now, detail, actor],
             )?;
@@ -230,7 +230,7 @@ impl SqliteStore {
         )?;
         let mut stmt = conn.prepare(
             "SELECT id, device_ip, device_port, status, ts, detail, \
-                    created_at, updated_at, created_by, updated_by FROM device_status_events \
+                    created_at, modified_at, created_by, modified_by FROM device_status_events \
              WHERE device_ip = ?1 AND device_port = ?2 ORDER BY id DESC LIMIT ?3 OFFSET ?4",
         )?;
         let rows = stmt.query_map(
@@ -244,9 +244,9 @@ impl SqliteStore {
                     ts: row.get("ts")?,
                     detail: row.get("detail")?,
                     created_at: row.get("created_at")?,
-                    updated_at: row.get("updated_at")?,
+                    modified_at: row.get("modified_at")?,
                     created_by: row.get("created_by")?,
-                    updated_by: row.get("updated_by")?,
+                    modified_by: row.get("modified_by")?,
                 })
             },
         )?;
@@ -259,7 +259,7 @@ impl SqliteStore {
         let mut stmt = conn.prepare(
             "SELECT ip, port, serial, name, model, firmware, users_count, \
                     records_count, first_seen, last_seen, status, last_sync_at, last_error, \
-                    created_at, updated_at, created_by, updated_by \
+                    created_at, modified_at, created_by, modified_by \
              FROM devices ORDER BY last_seen DESC, ip, port",
         )?;
         let rows = stmt.query_map([], device_from_row)?;
@@ -282,11 +282,11 @@ impl SqliteStore {
         {
             let mut stmt = tx.prepare(
                 "INSERT INTO employees (device_ip, device_port, user_id_on_device, name, \
-                                        created_at, updated_at, created_by, updated_by) \
+                                        created_at, modified_at, created_by, modified_by) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6) \
                  ON CONFLICT(device_ip, device_port, user_id_on_device) DO UPDATE SET \
-                    name = excluded.name, updated_at = excluded.updated_at, \
-                    updated_by = excluded.updated_by",
+                    name = excluded.name, modified_at = excluded.modified_at, \
+                    modified_by = excluded.modified_by",
             )?;
             for (user_id, name) in employees {
                 stmt.execute(params![
@@ -308,7 +308,7 @@ impl SqliteStore {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT device_ip, device_port, user_id_on_device, name, privilege, \
-                    created_at, updated_at, created_by, updated_by \
+                    created_at, modified_at, created_by, modified_by \
              FROM employees WHERE device_ip = ?1 AND device_port = ?2 \
              ORDER BY user_id_on_device",
         )?;
@@ -320,9 +320,9 @@ impl SqliteStore {
                 name: row.get("name")?,
                 privilege: row.get("privilege")?,
                 created_at: row.get("created_at")?,
-                updated_at: row.get("updated_at")?,
+                modified_at: row.get("modified_at")?,
                 created_by: row.get("created_by")?,
-                updated_by: row.get("updated_by")?,
+                modified_by: row.get("modified_by")?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)

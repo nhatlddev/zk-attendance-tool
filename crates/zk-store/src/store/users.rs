@@ -17,9 +17,9 @@ fn user_from_row(row: &Row<'_>) -> rusqlite::Result<User> {
         // least-privileged one rather than failing the whole query.
         role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
         created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        modified_at: row.get("modified_at")?,
         created_by: row.get("created_by")?,
-        updated_by: row.get("updated_by")?,
+        modified_by: row.get("modified_by")?,
         disabled: row.get::<_, i64>("disabled")? != 0,
     })
 }
@@ -32,18 +32,18 @@ fn api_key_from_row(row: &Row<'_>) -> rusqlite::Result<ApiKeyRecord> {
         key_hash: row.get("key_hash")?,
         role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
         created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        modified_at: row.get("modified_at")?,
         created_by: row.get("created_by")?,
-        updated_by: row.get("updated_by")?,
+        modified_by: row.get("modified_by")?,
         last_used_at: row.get("last_used_at")?,
         revoked: row.get::<_, i64>("revoked")? != 0,
     })
 }
 
 const USER_COLUMNS: &str =
-    "id, username, password_hash, role, created_at, updated_at, created_by, updated_by, disabled";
-const API_KEY_COLUMNS: &str = "id, name, key_hash, role, created_at, updated_at, created_by, \
-    updated_by, last_used_at, revoked";
+    "id, username, password_hash, role, created_at, modified_at, created_by, modified_by, disabled";
+const API_KEY_COLUMNS: &str = "id, name, key_hash, role, created_at, modified_at, created_by, \
+    modified_by, last_used_at, revoked";
 
 impl SqliteStore {
     // ---- users ----
@@ -66,8 +66,8 @@ impl SqliteStore {
         let conn = self.lock()?;
         let now = now_utc();
         conn.execute(
-            "INSERT INTO users (username, password_hash, role, created_at, updated_at, \
-                                created_by, updated_by) \
+            "INSERT INTO users (username, password_hash, role, created_at, modified_at, \
+                                created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
             params![username, password_hash, role.as_str(), now, actor],
         )
@@ -131,8 +131,8 @@ impl SqliteStore {
         let conn = self.lock()?;
         let now = now_utc();
         conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at, updated_at, \
-                                   created_by, updated_by) \
+            "INSERT INTO sessions (token_hash, user_id, expires_at, created_at, modified_at, \
+                                   created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
             params![token_hash, user_id, expires_at, now, actor],
         )?;
@@ -146,11 +146,11 @@ impl SqliteStore {
         let conn = self.lock()?;
         Ok(conn
             .query_row(
-                "SELECT s.token_hash, s.user_id, s.expires_at, s.created_at, s.updated_at, \
-                        s.created_by, s.updated_by, \
+                "SELECT s.token_hash, s.user_id, s.expires_at, s.created_at, s.modified_at, \
+                        s.created_by, s.modified_by, \
                         u.id, u.username, u.password_hash, u.role, u.created_at AS user_created_at, \
-                        u.updated_at AS user_updated_at, u.created_by AS user_created_by, \
-                        u.updated_by AS user_updated_by, u.disabled \
+                        u.modified_at AS user_modified_at, u.created_by AS user_created_by, \
+                        u.modified_by AS user_modified_by, u.disabled \
                  FROM sessions s JOIN users u ON u.id = s.user_id \
                  WHERE s.token_hash = ?1 AND u.disabled = 0",
                 params![token_hash],
@@ -162,9 +162,9 @@ impl SqliteStore {
                             user_id: row.get("user_id")?,
                             expires_at: row.get("expires_at")?,
                             created_at: row.get("created_at")?,
-                            updated_at: row.get("updated_at")?,
+                            modified_at: row.get("modified_at")?,
                             created_by: row.get("created_by")?,
-                            updated_by: row.get("updated_by")?,
+                            modified_by: row.get("modified_by")?,
                         },
                         User {
                             id: row.get("id")?,
@@ -172,9 +172,9 @@ impl SqliteStore {
                             password_hash: row.get("password_hash")?,
                             role: Role::parse(&role_raw).unwrap_or(Role::Viewer),
                             created_at: row.get("user_created_at")?,
-                            updated_at: row.get("user_updated_at")?,
+                            modified_at: row.get("user_modified_at")?,
                             created_by: row.get("user_created_by")?,
-                            updated_by: row.get("user_updated_by")?,
+                            modified_by: row.get("user_modified_by")?,
                             disabled: row.get::<_, i64>("disabled")? != 0,
                         },
                     ))
@@ -211,8 +211,8 @@ impl SqliteStore {
         let conn = self.lock()?;
         let now = now_utc();
         conn.execute(
-            "INSERT INTO api_keys (name, key_hash, role, created_at, updated_at, \
-                                   created_by, updated_by) \
+            "INSERT INTO api_keys (name, key_hash, role, created_at, modified_at, \
+                                   created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?5)",
             params![name, key_hash, role.as_str(), now, actor],
         )
@@ -263,7 +263,7 @@ impl SqliteStore {
         let conn = self.lock()?;
         let now = now_utc();
         conn.execute(
-            "UPDATE api_keys SET last_used_at = ?1, updated_at = ?1, updated_by = ?3 \
+            "UPDATE api_keys SET last_used_at = ?1, modified_at = ?1, modified_by = ?3 \
              WHERE id = ?2",
             params![now, id, actor],
         )?;
@@ -275,7 +275,7 @@ impl SqliteStore {
     pub fn revoke_api_key(&self, id: i64, actor: &str) -> StoreResult<bool> {
         let conn = self.lock()?;
         Ok(conn.execute(
-            "UPDATE api_keys SET revoked = 1, updated_at = ?2, updated_by = ?3 \
+            "UPDATE api_keys SET revoked = 1, modified_at = ?2, modified_by = ?3 \
              WHERE id = ?1 AND revoked = 0",
             params![id, now_utc(), actor],
         )? > 0)

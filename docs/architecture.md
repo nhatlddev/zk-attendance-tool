@@ -155,15 +155,15 @@ timestamps kept as TEXT in identical formats so API JSON matches):
 - `api_keys(id, name, key_hash UNIQUE, role, created_at, last_used_at, revoked)`
 - `devices(ip, port, serial, name, model, firmware, users_count, records_count, first_seen, last_seen, status, last_sync_at, last_error, PK(ip,port))`
 - `device_status_events(id, device_ip, device_port, status, ts, detail)` — transitions only (v2)
-- `employees(device_ip, device_port, user_id_on_device, name, privilege, updated_at, PK composite)`
+- `employees(device_ip, device_port, user_id_on_device, name, privilege, modified_at, PK composite)`
 - `attendance_records(..., UNIQUE(device_ip, device_port, user_id_on_device, timestamp, status, punch))`
   — re-downloading a history is idempotent; `source` is `history`/`live`.
 - `audit_log(id, ts, actor, action, detail)`
 
 ### Audit columns and timezones
 
-Every table also carries `created_at`, `updated_at`, `created_by`,
-`updated_by` (schema v3, modeled on a JPA `BaseEntity`). Audit and
+Every table also carries `created_at`, `modified_at`, `created_by`,
+`modified_by` (schema v3, modeled on a JPA `BaseEntity`). Audit and
 system timestamps are stored as **UTC** RFC 3339 text
 (`2026-12-24T01:30:00Z`) on both backends; migration v3 backfills
 existing rows from their domain timestamp (`first_seen`, `ts`, …)
@@ -171,7 +171,7 @@ with actor `system` (audit-log rows keep their original actor).
 Every store write method takes an explicit `actor` — the
 authenticated username / `api-key:<name>` for user-triggered work,
 `system` for background sync, live capture and startup — and bumps
-`updated_at`/`updated_by` on update.
+`modified_at`/`modified_by` on update.
 
 Clients present local time by sending `X-Timezone: Asia/Bangkok`
 (any IANA name, or a fixed offset like `+07:00`). The HTTP layer

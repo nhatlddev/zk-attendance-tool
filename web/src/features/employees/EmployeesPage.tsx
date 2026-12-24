@@ -44,7 +44,7 @@ export default function EmployeesPage() {
               { title: t('colName'), dataIndex: 'name' },
               { title: t('colDevice'), render: (_, r) => `${r.device_ip}:${r.device_port}` },
               { title: t('colPrivilege'), dataIndex: 'privilege' },
-              { title: t('colUpdated'), dataIndex: 'updated_at' },
+              { title: t('colUpdated'), dataIndex: 'modified_at' },
             ]}
           />
         </Space>

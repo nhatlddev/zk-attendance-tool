@@ -1,6 +1,6 @@
 //! Client timezone handling: UTC storage, local presentation.
 //!
-//! Every system/audit timestamp (`created_at`, `updated_at`,
+//! Every system/audit timestamp (`created_at`, `modified_at`,
 //! `last_sync_at`, audit `ts`, …) is stored in the database as UTC
 //! RFC 3339 text (`2026-12-24T01:30:00Z`) — the same convention as a
 //! JPA `BaseEntity` audit column. Clients may send
@@ -36,7 +36,7 @@ pub const TIMEZONE_HEADER: &str = "x-timezone";
 /// punch `timestamp`, `first_punch`, `last_punch`) passes through.
 const CONVERTED_FIELDS: &[&str] = &[
     "created_at",
-    "updated_at",
+    "modified_at",
     "last_used_at",
     "last_sync_at",
     "last_started_at",

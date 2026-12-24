@@ -16,7 +16,7 @@ impl SqliteStore {
         let now = now_utc();
         conn.execute(
             "INSERT INTO audit_log (ts, actor, action, detail, \
-                                    created_at, updated_at, created_by, updated_by) \
+                                    created_at, modified_at, created_by, modified_by) \
              VALUES (?1, ?2, ?3, ?4, ?1, ?1, ?2, ?2)",
             params![now, actor, action, detail],
         )?;
@@ -29,7 +29,7 @@ impl SqliteStore {
         let total: i64 = conn.query_row("SELECT COUNT(*) FROM audit_log", [], |row| row.get(0))?;
         let mut stmt = conn.prepare(
             "SELECT id, ts, actor, action, detail, \
-                    created_at, updated_at, created_by, updated_by FROM audit_log \
+                    created_at, modified_at, created_by, modified_by FROM audit_log \
              ORDER BY id DESC LIMIT ?1 OFFSET ?2",
         )?;
         let rows = stmt.query_map(params![i64::from(limit), i64::from(offset)], |row| {
@@ -40,9 +40,9 @@ impl SqliteStore {
                 action: row.get("action")?,
                 detail: row.get("detail")?,
                 created_at: row.get("created_at")?,
-                updated_at: row.get("updated_at")?,
+                modified_at: row.get("modified_at")?,
                 created_by: row.get("created_by")?,
-                updated_by: row.get("updated_by")?,
+                modified_by: row.get("modified_by")?,
             })
         })?;
         Ok((rows.collect::<Result<Vec<_>, _>>()?, total))

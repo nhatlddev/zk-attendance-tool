@@ -54,7 +54,7 @@ impl PgStore {
             .query(
                 &format!(
                     "SELECT device_ip, device_port, user_id_on_device, name, \
-                            privilege, created_at, updated_at, created_by, updated_by \
+                            privilege, created_at, modified_at, created_by, modified_by \
                      FROM employees {WHERE_CLAUSE} \
                      ORDER BY lower(name), device_ip, user_id_on_device \
                      LIMIT $2 OFFSET $3"
@@ -69,9 +69,9 @@ impl PgStore {
                 name: row.get("name"),
                 privilege: i64::from(row.get::<_, i32>("privilege")),
                 created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
+                modified_at: row.get("modified_at"),
                 created_by: row.get("created_by"),
-                updated_by: row.get("updated_by"),
+                modified_by: row.get("modified_by"),
             })
             .collect();
         Ok((rows, total))

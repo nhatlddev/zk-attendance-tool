@@ -11,7 +11,7 @@ impl PgStore {
         let now = now_utc();
         client.execute(
             "INSERT INTO audit_log (ts, actor, action, detail, \
-                                    created_at, updated_at, created_by, updated_by) \
+                                    created_at, modified_at, created_by, modified_by) \
              VALUES ($1, $2, $3, $4, $1, $1, $2, $2)",
             &[&now, &actor, &action, &detail],
         )?;
@@ -26,7 +26,7 @@ impl PgStore {
         let entries = client
             .query(
                 "SELECT id, ts, actor, action, detail, \
-                        created_at, updated_at, created_by, updated_by FROM audit_log \
+                        created_at, modified_at, created_by, modified_by FROM audit_log \
                  ORDER BY id DESC LIMIT $1 OFFSET $2",
                 &[&i64::from(limit), &i64::from(offset)],
             )?
@@ -38,9 +38,9 @@ impl PgStore {
                 action: row.get("action"),
                 detail: row.get("detail"),
                 created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
+                modified_at: row.get("modified_at"),
                 created_by: row.get("created_by"),
-                updated_by: row.get("updated_by"),
+                modified_by: row.get("modified_by"),
             })
             .collect();
         Ok((entries, total))

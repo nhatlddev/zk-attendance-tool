@@ -122,9 +122,9 @@ mod tests {
             punch: 0,
             source: "live".to_string(),
             created_at: "2026-12-23T01:01:00Z".to_string(),
-            updated_at: "2026-12-23T01:01:00Z".to_string(),
+            modified_at: "2026-12-23T01:01:00Z".to_string(),
             created_by: "admin".to_string(),
-            updated_by: "admin".to_string(),
+            modified_by: "admin".to_string(),
         }
     }
 
