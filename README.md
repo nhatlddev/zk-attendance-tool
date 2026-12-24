@@ -159,6 +159,7 @@ variables:
 | `ZK_CONFIG_PATH` | `./zk-attendance.toml` | Setup-wizard config file holding the database choice (contains the PostgreSQL password — keep it private, never commit it). |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run bootstrap: when both are set and no account exists, this admin is created at startup. |
 | `ZK_SYNC_INTERVAL_SECS` | *(unset)* | Scheduled background sync of known devices, in seconds. |
+| `ZK_SYNC_DAYS` | `7` | Days of history each sync persists (`0` = all history). The Devices-page “Download full history” button / `POST /api/v1/devices/backfill` always loads everything. |
 | `ZK_USER_ID_WIDTH` | `8` | Zero-pad numeric employee codes that are 1–2 digits short of this width (`123456` → `00123456`); much shorter codes stay unchanged so anomalies remain visible; `0` disables. |
 | `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Signed (HMAC-SHA256) webhook POSTs for new punches. |
 
@@ -206,7 +207,8 @@ credentials, 403 insufficient role, 404 unknown path, 405 wrong method,
 | `GET`/`POST /api/v1/users`, `DELETE /api/v1/users/{id}` | admin | Manage login accounts |
 | `GET`/`POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` | admin | Manage API keys (POST returns the plaintext once; DELETE revokes) |
 | `GET /api/v1/live?ip=&port=` | viewer+ | Realtime trace as Server-Sent Events (`state`/`punch`/`error`, heartbeat); one shared capture per device, punches persisted |
-| `POST /api/v1/devices/sync` | admin | Sync one device (`{"ip":...}`) or all known devices (empty body); persists last 7 days |
+| `POST /api/v1/devices/sync` | admin | Sync one device (`{"ip":...}`) or all known devices (empty body); persists last `ZK_SYNC_DAYS` days (default 7) |
+| `POST /api/v1/devices/backfill` | admin | Download + persist one device's **entire** history (`{"ip":...}`), ignoring `ZK_SYNC_DAYS`; 409 while syncing |
 | `GET /api/v1/devices/sync/status` | viewer+ | Background-sync config + per-device sync state |
 | `GET /api/v1/stored/devices/{ip}/status-history?port=&limit=&offset=` | viewer+ | Online/offline transition history |
 | `GET /api/v1/audit-log?limit=&offset=` | admin | Audit log, newest first |

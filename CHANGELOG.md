@@ -7,6 +7,15 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Full-history backfill + configurable sync window: sync persists
+  the last `ZK_SYNC_DAYS` days (default 7, `0` = all history), and
+  the new admin endpoint `POST /api/v1/devices/backfill` (Devices
+  page: “Download full history”, with confirmation) downloads and
+  persists one device's entire attendance history regardless of the
+  window — so last month is traceable after one backfill instead of
+  only the recent sync window. Backfill shares sync's per-device
+  overlap protection (409), audit log, employee-directory upsert
+  and dedup; results/status now report mode, window and duration.
 - Device diagnostic dump example:
   `cargo run -p zk-core --example dump_device -- <ip>` connects to a
   terminal directly and prints device info/sizes, the first users

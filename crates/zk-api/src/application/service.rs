@@ -17,13 +17,16 @@ use zk_core::net::{self, DEFAULT_PORT};
 use zk_store::{AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, Store};
 
 use super::dto::{
-    AttendanceResponse, DeviceUserDto, EmployeesResponse, HealthResponse, MonthlyReportResponse,
-    OverviewResponse, ProbeRequest, ProbeResponse, RestoreResponse, ScanResponse,
-    StatusHistoryResponse, StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
+    AttendanceResponse, BackfillRequest, DeviceUserDto, EmployeesResponse, HealthResponse,
+    MonthlyReportResponse, OverviewResponse, ProbeRequest, ProbeResponse, RestoreResponse,
+    ScanResponse, StatusHistoryResponse, StoredAttendanceResponse, StoredDevicesResponse,
+    SyncRequest,
 };
 use super::export;
 use super::live::{LiveHub, LiveStreamEvent};
-use super::sync::{SyncResponse, SyncService, SyncStatusResponse};
+use super::sync::{
+    SyncDeviceResult, SyncResponse, SyncService, SyncStatusResponse, DEFAULT_SYNC_DAYS,
+};
 use super::user_id::{normalize_user_id, normalize_users, DEFAULT_USER_ID_WIDTH};
 use super::webhook::{WebhookConfig, WebhookNotifier};
 use crate::error::ApiError;
@@ -55,6 +58,8 @@ pub struct DeviceService {
 /// Phase 2 runtime options (background sync + webhooks).
 pub struct DeviceServiceOptions {
     pub sync_interval_secs: u64,
+    /// Days persisted per sync (`ZK_SYNC_DAYS`, 0 = all history).
+    pub sync_days: i64,
     pub webhook: Option<WebhookConfig>,
     /// Zero-pad numeric employee codes to this width (0 = off).
     pub user_id_width: usize,
@@ -64,6 +69,7 @@ impl Default for DeviceServiceOptions {
     fn default() -> Self {
         Self {
             sync_interval_secs: 0,
+            sync_days: DEFAULT_SYNC_DAYS,
             webhook: None,
             user_id_width: DEFAULT_USER_ID_WIDTH,
         }
@@ -97,6 +103,7 @@ impl DeviceService {
             Arc::clone(&gateway),
             Arc::clone(&store),
             options.sync_interval_secs,
+            options.sync_days,
             options.user_id_width,
         ));
         Self {
@@ -141,6 +148,18 @@ impl DeviceService {
             }
             None => self.sync.sync_all(actor, None),
         }
+    }
+
+    /// Backfill one device: persist its full attendance history,
+    /// ignoring the sync window. `409` while that device is syncing.
+    pub fn backfill(
+        &self,
+        actor: &str,
+        request: BackfillRequest,
+    ) -> Result<SyncDeviceResult, ApiError> {
+        let ip = parse_ip(&request.ip)?;
+        let port = parse_port(request.port)?;
+        self.sync.backfill_one(actor, &ip, port)
     }
 
     pub fn sync_status(&self) -> Result<SyncStatusResponse, ApiError> {

@@ -6,9 +6,12 @@
 //! (e.g. 300) to enable it. Manual sync via
 //! `POST /api/v1/devices/sync` always works. Each sync downloads the
 //! full history (the device protocol has no incremental read) but
-//! only persists the last [`SYNC_WINDOW_DAYS`] days; older backfill is
-//! the explicit attendance-download endpoint's job. One sync per
-//! device at a time; failures are recorded, never fatal.
+//! only persists the last `ZK_SYNC_DAYS` days (default
+//! [`DEFAULT_SYNC_DAYS`], `0` = all history). Loading older records
+//! on demand is the explicit backfill endpoint's job
+//! (`POST /api/v1/devices/backfill`), which persists the device's
+//! entire history regardless of the sync window. One sync/backfill
+//! per device at a time; failures are recorded, never fatal.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -20,8 +23,26 @@ use zk_store::{AttendanceInsert, Store};
 use crate::error::ApiError;
 use crate::ports::DeviceGateway;
 
-/// How many days back each sync persists.
-pub const SYNC_WINDOW_DAYS: i64 = 7;
+/// Default days of history each sync persists (`ZK_SYNC_DAYS`).
+pub const DEFAULT_SYNC_DAYS: i64 = 7;
+
+/// Whether a run persists the configured window or the full history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncMode {
+    /// Scheduled/manual sync: last `ZK_SYNC_DAYS` days.
+    Window,
+    /// Explicit backfill: every record on the device.
+    Backfill,
+}
+
+impl SyncMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Window => "sync",
+            Self::Backfill => "backfill",
+        }
+    }
+}
 
 /// Outcome of syncing one device.
 #[derive(Debug, Clone, Serialize)]
@@ -29,8 +50,13 @@ pub struct SyncDeviceResult {
     pub ip: String,
     pub port: u16,
     pub ok: bool,
+    /// `"sync"` (configured window) or `"backfill"` (full history).
+    pub mode: String,
+    /// Window applied in days; `None` for backfill / all history.
+    pub window_days: Option<i64>,
     pub downloaded: usize,
     pub stored: usize,
+    pub duration_ms: u64,
     pub error: Option<String>,
 }
 
@@ -50,6 +76,11 @@ pub struct SyncDeviceStatus {
     pub last_finished_at: Option<String>,
     pub last_downloaded: Option<usize>,
     pub last_stored: Option<usize>,
+    /// `"sync"` or `"backfill"` for the most recent run.
+    pub last_mode: Option<String>,
+    /// Window of the most recent run; `None` = full history.
+    pub last_window_days: Option<i64>,
+    pub last_duration_ms: Option<u64>,
     pub last_error: Option<String>,
 }
 
@@ -69,6 +100,9 @@ struct DeviceSyncState {
     last_finished_at: Option<String>,
     last_downloaded: Option<usize>,
     last_stored: Option<usize>,
+    last_mode: Option<String>,
+    last_window_days: Option<i64>,
+    last_duration_ms: Option<u64>,
     last_error: Option<String>,
 }
 
@@ -77,6 +111,8 @@ pub struct SyncService {
     gateway: Arc<dyn DeviceGateway>,
     store: Arc<Store>,
     interval_secs: u64,
+    /// Days persisted per sync; 0 = all history.
+    window_days: i64,
     user_id_width: usize,
     state: Mutex<HashMap<(String, u16), DeviceSyncState>>,
 }
@@ -86,12 +122,14 @@ impl SyncService {
         gateway: Arc<dyn DeviceGateway>,
         store: Arc<Store>,
         interval_secs: u64,
+        window_days: i64,
         user_id_width: usize,
     ) -> Self {
         Self {
             gateway,
             store,
             interval_secs,
+            window_days,
             user_id_width,
             state: Mutex::new(HashMap::new()),
         }
@@ -101,8 +139,31 @@ impl SyncService {
         self.interval_secs
     }
 
-    /// Sync one device now (blocking). `409` if already syncing.
+    /// Sync one device now within the configured window (blocking).
+    /// `409` if a sync/backfill is already running for it.
     pub fn sync_one(&self, actor: &str, ip: &str, port: u16) -> Result<SyncDeviceResult, ApiError> {
+        self.run_one(actor, ip, port, SyncMode::Window)
+    }
+
+    /// Backfill one device now: persist its entire attendance
+    /// history, ignoring the sync window (blocking). `409` if a
+    /// sync/backfill is already running for it.
+    pub fn backfill_one(
+        &self,
+        actor: &str,
+        ip: &str,
+        port: u16,
+    ) -> Result<SyncDeviceResult, ApiError> {
+        self.run_one(actor, ip, port, SyncMode::Backfill)
+    }
+
+    fn run_one(
+        &self,
+        actor: &str,
+        ip: &str,
+        port: u16,
+        mode: SyncMode,
+    ) -> Result<SyncDeviceResult, ApiError> {
         {
             let mut state = self.lock_state();
             let entry = state.entry((ip.to_string(), port)).or_default();
@@ -113,8 +174,12 @@ impl SyncService {
             }
             entry.running = true;
             entry.last_started_at = Some(zk_store::now_utc());
+            entry.last_mode = Some(mode.label().to_string());
+            entry.last_window_days = self.effective_window(mode);
         }
-        let result = self.run_sync(actor, ip, port);
+        let started = std::time::Instant::now();
+        let mut result = self.run_sync(actor, ip, port, mode);
+        result.duration_ms = started.elapsed().as_millis() as u64;
         {
             let mut state = self.lock_state();
             let entry = state.entry((ip.to_string(), port)).or_default();
@@ -122,11 +187,14 @@ impl SyncService {
             entry.last_finished_at = Some(zk_store::now_utc());
             entry.last_downloaded = Some(result.downloaded);
             entry.last_stored = Some(result.stored);
+            entry.last_mode = Some(result.mode.clone());
+            entry.last_window_days = result.window_days;
+            entry.last_duration_ms = Some(result.duration_ms);
             entry.last_error = result.error.clone();
         }
         self.audit(
             actor,
-            "sync",
+            mode.label(),
             &format!(
                 "{ip}:{port}: {}",
                 match &result.error {
@@ -139,6 +207,16 @@ impl SyncService {
             ),
         );
         Ok(result)
+    }
+
+    /// Window actually applied: `None` means persist everything
+    /// (backfill, or `ZK_SYNC_DAYS=0`).
+    fn effective_window(&self, mode: SyncMode) -> Option<i64> {
+        match mode {
+            SyncMode::Backfill => None,
+            SyncMode::Window if self.window_days <= 0 => None,
+            SyncMode::Window => Some(self.window_days),
+        }
     }
 
     /// Sync every known device (or one, when `only` is set), collecting
@@ -165,8 +243,11 @@ impl SyncService {
                     ip,
                     port,
                     ok: false,
+                    mode: SyncMode::Window.label().to_string(),
+                    window_days: self.effective_window(SyncMode::Window),
                     downloaded: 0,
                     stored: 0,
+                    duration_ms: 0,
                     error: Some(message),
                 }),
                 Err(err) => return Err(err),
@@ -197,6 +278,9 @@ impl SyncService {
                     last_downloaded: entry.last_downloaded,
                     // Fall back to the persisted last-sync stamp after restart.
                     last_stored: entry.last_stored,
+                    last_mode: entry.last_mode,
+                    last_window_days: entry.last_window_days,
+                    last_duration_ms: entry.last_duration_ms,
                     last_error: entry.last_error.or(device.last_error),
                 }
             })
@@ -205,7 +289,7 @@ impl SyncService {
         Ok(SyncStatusResponse {
             background_enabled: self.interval_secs > 0,
             interval_secs: self.interval_secs,
-            window_days: SYNC_WINDOW_DAYS,
+            window_days: self.window_days,
             devices,
         })
     }
@@ -231,21 +315,31 @@ impl SyncService {
                 .await;
             }
         });
-        println!(
-            "zk-api: background sync every {}s (last {} days per device)",
-            self.interval_secs, SYNC_WINDOW_DAYS
-        );
+        if self.window_days > 0 {
+            println!(
+                "zk-api: background sync every {}s (last {} days per device)",
+                self.interval_secs, self.window_days
+            );
+        } else {
+            println!(
+                "zk-api: background sync every {}s (full history per device)",
+                self.interval_secs
+            );
+        }
     }
 
-    fn run_sync(&self, actor: &str, ip: &str, port: u16) -> SyncDeviceResult {
+    fn run_sync(&self, actor: &str, ip: &str, port: u16, mode: SyncMode) -> SyncDeviceResult {
         let fail = |message: String| {
             let _ = self.store.record_sync(ip, port, Some(&message), actor);
             SyncDeviceResult {
                 ip: ip.to_string(),
                 port,
                 ok: false,
+                mode: mode.label().to_string(),
+                window_days: self.effective_window(mode),
                 downloaded: 0,
                 stored: 0,
+                duration_ms: 0,
                 error: Some(message),
             }
         };
@@ -259,13 +353,19 @@ impl SyncService {
         if let Err(err) = self.store.upsert_employees(ip, port, &users, actor) {
             return fail(err.to_string());
         }
-        let cutoff = (chrono::Local::now() - chrono::Duration::days(SYNC_WINDOW_DAYS))
-            .format("%Y-%m-%d %H:%M:%S")
-            .to_string();
+        let cutoff = self.effective_window(mode).map(|days| {
+            (chrono::Local::now() - chrono::Duration::days(days))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        });
         let inserts: Vec<AttendanceInsert> = outcome
             .records
             .iter()
-            .filter(|record| record.timestamp >= cutoff)
+            .filter(|record| {
+                cutoff
+                    .as_deref()
+                    .is_none_or(|cutoff| record.timestamp.as_str() >= cutoff)
+            })
             .map(|record| AttendanceInsert {
                 device_ip: ip.to_string(),
                 device_port: port,
@@ -286,8 +386,11 @@ impl SyncService {
                     ip: ip.to_string(),
                     port,
                     ok: true,
+                    mode: mode.label().to_string(),
+                    window_days: self.effective_window(mode),
                     downloaded: outcome.records.len(),
                     stored,
+                    duration_ms: 0,
                     error: None,
                 }
             }
@@ -303,5 +406,165 @@ impl SyncService {
         if let Err(err) = self.store.audit(actor, action, detail) {
             eprintln!("zk-api: audit log write failed ({action}): {err}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ports::{
+        AttendanceOutcome, GatewayError, LiveSubscription, ProbeOutcome, ScanOutcome,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use zk_core::model::{AttendanceRecord, RecordSource};
+
+    /// Fake gateway: records at fixed ages relative to now, or blocks
+    /// inside `attendance` until released (overlap test).
+    struct FakeGateway {
+        ages_days: Vec<i64>,
+        block: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>, // (entered, release)
+    }
+
+    impl DeviceGateway for FakeGateway {
+        fn probe(&self, _ip: &str, _port: u16) -> Result<ProbeOutcome, GatewayError> {
+            Err(GatewayError::Device("unused".into()))
+        }
+        fn scan(&self, _targets: Vec<(String, u16)>) -> Result<ScanOutcome, GatewayError> {
+            Err(GatewayError::Device("unused".into()))
+        }
+        fn live(&self, _ip: &str, _port: u16) -> LiveSubscription {
+            let (_tx, rx) = std::sync::mpsc::channel();
+            LiveSubscription::new(rx, Arc::new(AtomicBool::new(false)))
+        }
+        fn attendance(&self, ip: &str, _port: u16) -> Result<AttendanceOutcome, GatewayError> {
+            if let Some((entered, release)) = &self.block {
+                entered.store(true, Ordering::SeqCst);
+                while !release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let now = chrono::Local::now();
+            let records = self
+                .ages_days
+                .iter()
+                .map(|age| AttendanceRecord {
+                    device: ip.to_string(),
+                    user_id: "123456".to_string(),
+                    user_name: "An".to_string(),
+                    timestamp: (now - chrono::Duration::days(*age))
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string(),
+                    status: 1,
+                    punch: 0,
+                    source: RecordSource::History,
+                    fetched_at: String::new(),
+                })
+                .collect();
+            Ok(AttendanceOutcome {
+                records,
+                users: vec![("123456".to_string(), "An".to_string())],
+                truncated: false,
+            })
+        }
+    }
+
+    fn service(window_days: i64, gateway: FakeGateway) -> SyncService {
+        SyncService {
+            gateway: Arc::new(gateway),
+            store: Arc::new(Store::open_in_memory().unwrap()),
+            interval_secs: 0,
+            window_days,
+            user_id_width: 8,
+            state: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn ages() -> FakeGateway {
+        FakeGateway {
+            ages_days: vec![0, 10, 40],
+            block: None,
+        }
+    }
+
+    #[test]
+    fn window_modes() {
+        assert_eq!(
+            service(7, ages()).effective_window(SyncMode::Window),
+            Some(7)
+        );
+        assert_eq!(
+            service(30, ages()).effective_window(SyncMode::Window),
+            Some(30)
+        );
+        // ZK_SYNC_DAYS=0 persists the full history on every sync.
+        assert_eq!(service(0, ages()).effective_window(SyncMode::Window), None);
+        // Backfill always ignores the configured window.
+        assert_eq!(
+            service(7, ages()).effective_window(SyncMode::Backfill),
+            None
+        );
+        assert_eq!(SyncMode::Window.label(), "sync");
+        assert_eq!(SyncMode::Backfill.label(), "backfill");
+    }
+
+    #[test]
+    fn sync_persists_only_window_backfill_persists_all() {
+        // Default 7-day window: only today's record is stored.
+        let svc = service(7, ages());
+        let result = svc.sync_one("admin", "192.168.1.201", 4370).unwrap();
+        assert!(result.ok);
+        assert_eq!(result.mode, "sync");
+        assert_eq!(result.window_days, Some(7));
+        assert_eq!(result.downloaded, 3);
+        assert_eq!(result.stored, 1);
+
+        // Backfill on the same store adds the two older records.
+        let result = svc.backfill_one("admin", "192.168.1.201", 4370).unwrap();
+        assert!(result.ok);
+        assert_eq!(result.mode, "backfill");
+        assert_eq!(result.window_days, None);
+        assert_eq!(result.stored, 2);
+
+        // Wider window covers the 10-day-old record too.
+        let svc = service(30, ages());
+        assert_eq!(
+            svc.sync_one("admin", "192.168.1.201", 4370).unwrap().stored,
+            2
+        );
+        // ZK_SYNC_DAYS=0: sync itself loads everything.
+        let svc = service(0, ages());
+        assert_eq!(
+            svc.sync_one("admin", "192.168.1.201", 4370).unwrap().stored,
+            3
+        );
+    }
+
+    #[test]
+    fn backfill_conflicts_with_running_sync() {
+        let entered = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let svc = Arc::new(service(
+            7,
+            FakeGateway {
+                ages_days: vec![0],
+                block: Some((Arc::clone(&entered), Arc::clone(&release))),
+            },
+        ));
+        let worker = {
+            let svc = Arc::clone(&svc);
+            std::thread::spawn(move || svc.sync_one("admin", "192.168.1.201", 4370))
+        };
+        while !entered.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let err = svc
+            .backfill_one("admin", "192.168.1.201", 4370)
+            .unwrap_err();
+        assert!(matches!(err, ApiError::Conflict(_)), "{err}");
+        release.store(true, Ordering::SeqCst);
+        assert!(worker.join().unwrap().unwrap().ok);
+        // Status remembers the last run's mode/window.
+        let status = svc.status().unwrap();
+        assert_eq!(status.window_days, 7);
     }
 }

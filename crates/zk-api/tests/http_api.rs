@@ -1184,6 +1184,88 @@ async fn sync_persists_recent_window_and_dedupes() {
 }
 
 #[tokio::test]
+async fn backfill_persists_full_history_admin_only() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let headers = [("Authorization", admin.as_str())];
+
+    // No credentials / viewer: rejected before touching the device.
+    let no_auth = app
+        .call(
+            "POST",
+            "/api/v1/devices/backfill",
+            r#"{"ip":"192.168.1.201"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(no_auth.status, StatusCode::UNAUTHORIZED);
+    let viewer = create_viewer(&app, &admin).await;
+    let forbidden = app
+        .call(
+            "POST",
+            "/api/v1/devices/backfill",
+            r#"{"ip":"192.168.1.201"}"#,
+            &[("Authorization", viewer.as_str())],
+        )
+        .await;
+    assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+
+    // Bad ip is a 400, missing ip a parse error (also 400).
+    let bad = app
+        .call(
+            "POST",
+            "/api/v1/devices/backfill",
+            r#"{"ip":"banana"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    // Admin backfill stores every stub record, however old.
+    let result = app
+        .call(
+            "POST",
+            "/api/v1/devices/backfill",
+            r#"{"ip":"192.168.1.201"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(result.status, StatusCode::OK, "{}", result.text());
+    let body = result.json();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["mode"], "backfill");
+    assert!(body["window_days"].is_null());
+    assert_eq!(body["downloaded"], 3);
+    assert_eq!(body["stored"], 3);
+    assert!(body["duration_ms"].is_number());
+
+    // Re-running dedupes; status remembers mode + configured window.
+    let again = app
+        .call(
+            "POST",
+            "/api/v1/devices/backfill",
+            r#"{"ip":"192.168.1.201"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(again.json()["stored"], 0);
+    let status = app
+        .call("GET", "/api/v1/devices/sync/status", "", &headers)
+        .await;
+    assert_eq!(status.json()["window_days"], 7);
+    assert_eq!(status.json()["devices"][0]["last_mode"], "backfill");
+    assert!(status.json()["devices"][0]["last_window_days"].is_null());
+
+    // The backfill is audit-logged under its own action.
+    let audit = app.call("GET", "/api/v1/audit-log", "", &headers).await;
+    assert!(audit.json()["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["action"] == "backfill"));
+}
+
+#[tokio::test]
 async fn download_and_sync_persist_employee_names_without_probe() {
     // Regression: scan+sync without probe left employees empty, so the
     // dashboard showed user_id instead of names.

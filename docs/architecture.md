@@ -229,11 +229,16 @@ clients use the session cookie or fetch streaming with Bearer auth
 (the docs page does the latter).
 
 `application::sync::SyncService` downloads history per known device
-and persists the last 7 days. Background sync is off by default
+and persists the last `ZK_SYNC_DAYS` days (default 7, `0` = all
+history). Background sync is off by default
 (`ZK_SYNC_INTERVAL_SECS=0`, no surprise LAN traffic); manual sync is
-`POST /api/v1/devices/sync` (one device or all). One sync per device
-at a time (409 / per-device error), failures recorded in
-`last_error` + status history, never fatal to the server.
+`POST /api/v1/devices/sync` (one device or all), and
+`POST /api/v1/devices/backfill` persists one device's entire
+history regardless of the window (the dashboard's “Download full
+history” button). One sync/backfill per device at a time (409 /
+per-device error), failures recorded in `last_error` + status
+history, never fatal to the server. Sync status reports the
+configured window plus each device's last mode/window/duration.
 
 Webhooks (`ZK_WEBHOOK_URL`, optional `ZK_WEBHOOK_SECRET`): each new
 live punch is POSTed as `{"event":"punch","device":{...},"record":{...},"ts":...}`
@@ -271,7 +276,8 @@ Environment variables only; no config file, no secrets in the repo.
 | `ZK_API_DOCS` | `on` | Embedded docs/test page + OpenAPI spec. `off`/`false`/`0` disables both routes (404); the dashboard at `/` always stays on. |
 | `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file. |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run admin bootstrap (both together; password ≥ 8 chars). |
-| `ZK_SYNC_INTERVAL_SECS` | `0` (off) | Background sync interval; persists last 7 days per known device. |
+| `ZK_SYNC_INTERVAL_SECS` | `0` (off) | Background sync interval. |
+| `ZK_SYNC_DAYS` | `7` | Days persisted per sync (`0` = all history); backfill always loads everything. |
 | `ZK_USER_ID_WIDTH` | `8` | Zero-pad numeric employee codes 1–2 digits short of this width (firmware may drop leading zeros; much shorter codes unchanged so anomalies stay visible); `0` disables. |
 | `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Punch webhook target; secret enables HMAC signature header. |
 

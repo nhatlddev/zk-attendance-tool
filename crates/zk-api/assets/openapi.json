@@ -120,18 +120,18 @@
       "format": "int64",
       "type": "integer"
      },
-     "role": {
-      "enum": [
-       "admin",
-       "viewer"
-      ],
-      "type": "string"
-     },
      "modified_at": {
       "format": "date-time",
       "type": "string"
      },
      "modified_by": {
+      "type": "string"
+     },
+     "role": {
+      "enum": [
+       "admin",
+       "viewer"
+      ],
       "type": "string"
      },
      "username": {
@@ -166,6 +166,13 @@
       "nullable": true,
       "type": "string"
      },
+     "modified_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "modified_by": {
+      "type": "string"
+     },
      "name": {
       "type": "string"
      },
@@ -177,13 +184,6 @@
        "admin",
        "viewer"
       ],
-      "type": "string"
-     },
-     "modified_at": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "modified_by": {
       "type": "string"
      }
     },
@@ -309,14 +309,14 @@
       "format": "int64",
       "type": "integer"
      },
-     "ts": {
-      "type": "string"
-     },
      "modified_at": {
       "format": "date-time",
       "type": "string"
      },
      "modified_by": {
+      "type": "string"
+     },
+     "ts": {
       "type": "string"
      }
     },
@@ -354,6 +354,22 @@
      "total",
      "count",
      "entries"
+    ],
+    "type": "object"
+   },
+   "BackfillRequest": {
+    "properties": {
+     "ip": {
+      "type": "string"
+     },
+     "port": {
+      "maximum": 65535,
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "ip"
     ],
     "type": "object"
    },
@@ -611,6 +627,13 @@
      "id": {
       "type": "integer"
      },
+     "modified_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "modified_by": {
+      "type": "string"
+     },
      "status": {
       "enum": [
        "unknown",
@@ -620,13 +643,6 @@
       "type": "string"
      },
      "ts": {
-      "type": "string"
-     },
-     "modified_at": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "modified_by": {
       "type": "string"
      }
     },
@@ -654,18 +670,18 @@
      "device_port": {
       "type": "integer"
      },
+     "modified_at": {
+      "type": "string"
+     },
+     "modified_by": {
+      "type": "string"
+     },
      "name": {
       "type": "string"
      },
      "privilege": {
       "format": "int64",
       "type": "integer"
-     },
-     "modified_at": {
-      "type": "string"
-     },
-     "modified_by": {
-      "type": "string"
      },
      "user_id_on_device": {
       "type": "string"
@@ -841,6 +857,12 @@
    },
    "MonthlySummaryRow": {
     "properties": {
+     "days": {
+      "items": {
+       "$ref": "#/components/schemas/MonthlyDayRow"
+      },
+      "type": "array"
+     },
      "days_present": {
       "format": "int64",
       "type": "integer"
@@ -861,12 +883,6 @@
      "user_name": {
       "nullable": true,
       "type": "string"
-     },
-     "days": {
-      "items": {
-       "$ref": "#/components/schemas/MonthlyDayRow"
-      },
-      "type": "array"
      }
     },
     "required": [
@@ -1112,6 +1128,13 @@
      "device_port": {
       "type": "integer"
      },
+     "modified_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "modified_by": {
+      "type": "string"
+     },
      "punch": {
       "type": "integer"
      },
@@ -1127,13 +1150,6 @@
      },
      "timestamp": {
       "example": "2026-12-23 08:01:00",
-      "type": "string"
-     },
-     "modified_at": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "modified_by": {
       "type": "string"
      },
      "user_id_on_device": {
@@ -1226,6 +1242,13 @@
       "nullable": true,
       "type": "string"
      },
+     "modified_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "modified_by": {
+      "type": "string"
+     },
      "name": {
       "nullable": true,
       "type": "string"
@@ -1247,13 +1270,6 @@
        "online",
        "offline"
       ],
-      "type": "string"
-     },
-     "modified_at": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "modified_by": {
       "type": "string"
      },
      "users_count": {
@@ -1297,11 +1313,21 @@
      "downloaded": {
       "type": "integer"
      },
+     "duration_ms": {
+      "type": "integer"
+     },
      "error": {
       "nullable": true,
       "type": "string"
      },
      "ip": {
+      "type": "string"
+     },
+     "mode": {
+      "enum": [
+       "sync",
+       "backfill"
+      ],
       "type": "string"
      },
      "ok": {
@@ -1312,6 +1338,11 @@
      },
      "stored": {
       "type": "integer"
+     },
+     "window_days": {
+      "nullable": true,
+      "type": "integer",
+      "description": "Window applied in days; null = full history"
      }
     },
     "type": "object"
@@ -1325,6 +1356,10 @@
       "nullable": true,
       "type": "integer"
      },
+     "last_duration_ms": {
+      "nullable": true,
+      "type": "integer"
+     },
      "last_error": {
       "nullable": true,
       "type": "string"
@@ -1333,11 +1368,23 @@
       "nullable": true,
       "type": "string"
      },
+     "last_mode": {
+      "nullable": true,
+      "enum": [
+       "sync",
+       "backfill"
+      ],
+      "type": "string"
+     },
      "last_started_at": {
       "nullable": true,
       "type": "string"
      },
      "last_stored": {
+      "nullable": true,
+      "type": "integer"
+     },
+     "last_window_days": {
       "nullable": true,
       "type": "integer"
      },
@@ -1389,7 +1436,8 @@
       "type": "integer"
      },
      "window_days": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Configured ZK_SYNC_DAYS (0 = all history)"
      }
     },
     "type": "object"
@@ -1437,14 +1485,14 @@
      "created_by": {
       "type": "string"
      },
-     "name": {
-      "type": "string"
-     },
      "modified_at": {
       "format": "date-time",
       "type": "string"
      },
      "modified_by": {
+      "type": "string"
+     },
+     "name": {
       "type": "string"
      },
      "user_id": {
@@ -2332,7 +2380,7 @@
   },
   "/api/v1/devices/sync": {
    "post": {
-    "description": "Downloads history and persists the last 7 days, deduplicated. Omit ip (or send an empty body) to sync every known device.",
+    "description": "Downloads history and persists the last ZK_SYNC_DAYS days (default 7, 0 = all), deduplicated. Omit ip (or send an empty body) to sync every known device. Use POST /api/v1/devices/backfill to load a device's full history.",
     "parameters": [
      {
       "$ref": "#/components/parameters/XTimezone"
@@ -2391,6 +2439,79 @@
      }
     },
     "summary": "Sync one or all known devices now (admin)"
+   }
+  },
+  "/api/v1/devices/backfill": {
+   "post": {
+    "description": "Downloads the device's entire attendance history and persists all of it, deduplicated, ignoring the ZK_SYNC_DAYS sync window. Can take minutes on devices with ~150k records. 409 while that device is already syncing/backfilling.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/XTimezone"
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BackfillRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SyncDeviceResult"
+        }
+       }
+      },
+      "description": "Backfill result (downloaded/stored counts, duration)"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Invalid ip/port"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Missing or invalid credentials"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Admin role required"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Sync/backfill already running for this device"
+     }
+    },
+    "summary": "Backfill full attendance history of one device (admin)"
    }
   },
   "/api/v1/devices/sync/status": {

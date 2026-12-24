@@ -12,6 +12,8 @@
 //! | `ZK_ADMIN_USERNAME`   | *(unset)*            | First-run admin bootstrap (with password).    |
 //! | `ZK_ADMIN_PASSWORD`   | *(unset)*            | First-run admin bootstrap (with username).    |
 //! | `ZK_USER_ID_WIDTH`    | `8`                  | Zero-pad numeric codes 1-2 digits short of this width (0 = off). |
+//! | `ZK_SYNC_INTERVAL_SECS` | `0`                | Background sync interval seconds (0 = off). |
+//! | `ZK_SYNC_DAYS`        | `7`                  | Days of history each sync persists (0 = all history). |
 //!
 //! Database choice precedence: `ZK_DATABASE_URL` / `ZK_DB_PATH`
 //! (environment, for Docker/headless) > the config file written by
@@ -134,6 +136,11 @@ pub struct ApiConfig {
     /// Background sync interval seconds (`ZK_SYNC_INTERVAL_SECS`,
     /// 0 = off, the default).
     pub sync_interval_secs: u64,
+    /// Days of attendance history each sync persists
+    /// (`ZK_SYNC_DAYS`, default 7, `0` = all history on the device).
+    /// Backfill (`POST /api/v1/devices/backfill`) always loads the
+    /// full history regardless of this window.
+    pub sync_days: i64,
     /// Punch webhook target (`ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET`).
     pub webhook: Option<WebhookConfig>,
     /// Zero-pad all-digit employee codes that are 1-2 digits short
@@ -211,6 +218,21 @@ impl ApiConfig {
             _ => 0,
         };
 
+        let sync_days = match get("ZK_SYNC_DAYS") {
+            Some(raw) if !raw.trim().is_empty() => {
+                let days: i64 = raw.trim().parse().map_err(|_| {
+                    ApiError::Config("ZK_SYNC_DAYS must be a number 0..=3650".into())
+                })?;
+                if !(0..=3650).contains(&days) {
+                    return Err(ApiError::Config(
+                        "ZK_SYNC_DAYS must be a number 0..=3650".into(),
+                    ));
+                }
+                days
+            }
+            _ => crate::application::sync::DEFAULT_SYNC_DAYS,
+        };
+
         let webhook_url = get("ZK_WEBHOOK_URL").filter(|url| !url.trim().is_empty());
         let webhook_secret = get("ZK_WEBHOOK_SECRET").filter(|secret| !secret.is_empty());
         let webhook = match (webhook_url, webhook_secret) {
@@ -256,6 +278,7 @@ impl ApiConfig {
             admin_username,
             admin_password,
             sync_interval_secs,
+            sync_days,
             webhook,
             user_id_width,
         })
@@ -588,6 +611,7 @@ mod tests {
     fn sync_and_webhook_config_parse() {
         let config = ApiConfig::from_lookup(lookup(&[])).unwrap();
         assert_eq!(config.sync_interval_secs, 0);
+        assert_eq!(config.sync_days, 7);
         assert!(config.webhook.is_none());
 
         let config = ApiConfig::from_lookup(lookup(&[
@@ -602,6 +626,17 @@ mod tests {
         assert_eq!(webhook.secret.as_deref(), Some("shh"));
 
         assert!(ApiConfig::from_lookup(lookup(&[("ZK_SYNC_INTERVAL_SECS", "soon")])).is_err());
+        // Sync window: default 7, 0 = all history, bounded 0..=3650.
+        let config = ApiConfig::from_lookup(lookup(&[("ZK_SYNC_DAYS", "30")])).unwrap();
+        assert_eq!(config.sync_days, 30);
+        let config = ApiConfig::from_lookup(lookup(&[("ZK_SYNC_DAYS", "0")])).unwrap();
+        assert_eq!(config.sync_days, 0);
+        for bad in ["-1", "3651", "soon"] {
+            assert!(
+                ApiConfig::from_lookup(lookup(&[("ZK_SYNC_DAYS", bad)])).is_err(),
+                "ZK_SYNC_DAYS={bad} must be rejected"
+            );
+        }
         assert!(ApiConfig::from_lookup(lookup(&[("ZK_WEBHOOK_URL", "ftp://x")])).is_err());
         assert!(ApiConfig::from_lookup(lookup(&[("ZK_WEBHOOK_SECRET", "shh")])).is_err());
     }

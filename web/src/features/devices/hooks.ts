@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { attendanceKeys } from '../attendance/hooks';
 import { overviewKeys } from '../overview/hooks';
-import { fetchDevices, fetchStatusHistory, probeDevice, scanDevices, syncDevices } from './api';
+import {
+  backfillDevice,
+  fetchDevices,
+  fetchStatusHistory,
+  probeDevice,
+  scanDevices,
+  syncDevices,
+} from './api';
 import type { StoredDevice } from './types';
 
 export const deviceKeys = {
@@ -21,6 +29,7 @@ function useDeviceMutation<TArgs, TResult>(mutationFn: (args: TArgs) => Promise<
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: deviceKeys.all });
       void queryClient.invalidateQueries({ queryKey: overviewKeys.all });
+      void queryClient.invalidateQueries({ queryKey: attendanceKeys.all });
     },
   });
 }
@@ -30,6 +39,8 @@ export const useProbeDevice = () =>
   useDeviceMutation((device: StoredDevice) => probeDevice({ ip: device.ip, port: device.port }));
 export const useSyncDevices = () =>
   useDeviceMutation((target?: { ip: string; port: number }) => syncDevices(target));
+export const useBackfillDevice = () =>
+  useDeviceMutation((target: { ip: string; port: number }) => backfillDevice(target));
 
 export function useStatusHistory(device: StoredDevice | null) {
   return useQuery({
