@@ -182,15 +182,17 @@ fn migrate_postgres_locked(client: &mut PgClient) -> StoreResult<()> {
 /// Highest applied migration version, from refinery history when
 /// present, else the legacy `zk_schema_migrations` marker.
 pub fn postgres_schema_version(client: &mut PgClient) -> StoreResult<i64> {
-    let history: Option<i64> = client
-        .query_one(
-            "SELECT CASE WHEN to_regclass('refinery_schema_history') IS NULL \
-             THEN NULL ELSE (SELECT COALESCE(MAX(version), 0)::bigint \
-             FROM refinery_schema_history) END",
-            &[],
-        )?
-        .get(0);
-    if let Some(version) = history {
+    // Existence check first, in its own query: PostgreSQL resolves
+    // table names at parse time, so a CASE/to_regclass guard around
+    // a subquery still fails when the table is absent.
+    if postgres_table_exists(client, "refinery_schema_history")? {
+        let version: i64 = client
+            .query_one(
+                "SELECT COALESCE(MAX(version), 0)::bigint \
+                 FROM refinery_schema_history",
+                &[],
+            )?
+            .get(0);
         if version > 0 {
             return Ok(version);
         }
@@ -213,14 +215,18 @@ pub fn postgres_schema_version(client: &mut PgClient) -> StoreResult<i64> {
 }
 
 fn postgres_history_count(client: &mut PgClient) -> StoreResult<i64> {
-    let count: Option<i64> = client
-        .query_one(
-            "SELECT CASE WHEN to_regclass('refinery_schema_history') IS NULL \
-             THEN NULL ELSE (SELECT COUNT(*) FROM refinery_schema_history) END",
-            &[],
-        )?
-        .get(0);
-    Ok(count.unwrap_or(0))
+    if !postgres_table_exists(client, "refinery_schema_history")? {
+        return Ok(0);
+    }
+    Ok(client
+        .query_one("SELECT COUNT(*) FROM refinery_schema_history", &[])?
+        .get(0))
+}
+
+fn postgres_table_exists(client: &mut PgClient, name: &str) -> StoreResult<bool> {
+    Ok(client
+        .query_one("SELECT to_regclass($1) IS NOT NULL", &[&name])?
+        .get(0))
 }
 
 #[cfg(test)]
