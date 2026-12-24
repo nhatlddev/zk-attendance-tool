@@ -6,9 +6,16 @@
 //! | `ZK_API_TOKEN`        | *(unset)*            | Legacy admin API key (`X-Api-Key`), when set. |
 //! | `ZK_DEVICE_PASSWORD`  | `0`                  | ZKTeco device communication password.         |
 //! | `ZK_API_DOCS`         | `on`                 | Embedded `/docs` page + `/openapi.json`.      |
-//! | `ZK_DB_PATH`          | `./zk-attendance.db` | SQLite database file (users, records, audit). |
+//! | `ZK_DB_PATH`          | *(unset)*            | Force SQLite at this file path.               |
+//! | `ZK_DATABASE_URL`     | *(unset)*            | Force PostgreSQL (`postgres://…` URL).        |
+//! | `ZK_CONFIG_PATH`      | `./zk-attendance.toml` | Setup-wizard config file (database choice). |
 //! | `ZK_ADMIN_USERNAME`   | *(unset)*            | First-run admin bootstrap (with password).    |
 //! | `ZK_ADMIN_PASSWORD`   | *(unset)*            | First-run admin bootstrap (with username).    |
+//!
+//! Database choice precedence: `ZK_DATABASE_URL` / `ZK_DB_PATH`
+//! (environment, for Docker/headless) > the config file written by
+//! the first-run setup wizard > default SQLite `./zk-attendance.db`.
+//! Setting both database environment variables is a config error.
 //!
 //! Attendance data is personnel data, so a non-loopback bind is refused
 //! unless authentication is actually in force: either `ZK_API_TOKEN`
@@ -17,7 +24,7 @@
 //! loopback, or via the `ZK_ADMIN_*` bootstrap variables.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use zk_core::model::Settings;
 
@@ -29,6 +36,75 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
 
 /// Default SQLite database path, relative to the working directory.
 pub const DEFAULT_DB_PATH: &str = "./zk-attendance.db";
+
+/// Default setup-wizard config file, relative to the working
+/// directory (next to the database file by default).
+pub const DEFAULT_CONFIG_PATH: &str = "./zk-attendance.toml";
+
+/// Which database the server uses. The PostgreSQL URL contains a
+/// password: never log it — use [`DatabaseChoice::describe`].
+#[derive(Clone)]
+pub enum DatabaseChoice {
+    Sqlite { path: PathBuf },
+    Postgres { url: String },
+}
+
+impl std::fmt::Debug for DatabaseChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Redacted: the URL password must never reach logs.
+        f.write_str(&self.describe())
+    }
+}
+
+impl DatabaseChoice {
+    pub fn kind(&self) -> zk_store::BackendKind {
+        match self {
+            Self::Sqlite { .. } => zk_store::BackendKind::Sqlite,
+            Self::Postgres { .. } => zk_store::BackendKind::Postgres,
+        }
+    }
+
+    /// Credential-free description for logs/UI.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Sqlite { path } => format!("sqlite {}", path.display()),
+            Self::Postgres { url } => zk_store::parse_postgres_url(url)
+                .map(|settings| settings.describe().to_string())
+                .unwrap_or_else(|_| "postgres (invalid URL)".to_string()),
+        }
+    }
+}
+
+/// Where the database choice came from (precedence order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DatabaseSource {
+    /// `ZK_DATABASE_URL` / `ZK_DB_PATH`: wizard choice is locked.
+    Env,
+    /// The setup-wizard config file.
+    Config,
+    /// Built-in default SQLite path.
+    Default,
+}
+
+impl DatabaseSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Env => "env",
+            Self::Config => "config",
+            Self::Default => "default",
+        }
+    }
+}
+
+/// Resolved database configuration.
+#[derive(Debug, Clone)]
+pub struct DatabaseConfig {
+    pub choice: DatabaseChoice,
+    pub source: DatabaseSource,
+    /// Config file the wizard persists its choice to.
+    pub config_path: PathBuf,
+}
 
 /// Minimum accepted password length (setup, bootstrap, user creation).
 pub const MIN_PASSWORD_LEN: usize = 8;
@@ -49,8 +125,8 @@ pub struct ApiConfig {
     /// (`/openapi.json`). Disable with `ZK_API_DOCS=off`. The
     /// dashboard at `/` is always served.
     pub docs_enabled: bool,
-    /// SQLite database file (`ZK_DB_PATH`).
-    pub db_path: PathBuf,
+    /// Database backend + where the choice came from.
+    pub database: DatabaseConfig,
     /// First-run admin bootstrap: when both are set and the users table
     /// is empty, this admin account is created at startup.
     pub admin_username: Option<String>,
@@ -64,13 +140,26 @@ pub struct ApiConfig {
 }
 
 impl ApiConfig {
-    /// Load configuration from the process environment.
+    /// Load configuration from the process environment + config file.
     pub fn from_env() -> Result<Self, ApiError> {
-        Self::from_lookup(|name| std::env::var(name).ok())
+        let get = |name: &str| std::env::var(name).ok();
+        let config_path = config_path_from(&get);
+        let file = std::fs::read_to_string(&config_path).ok();
+        Self::from_lookup_and_file(get, file.as_deref())
     }
 
-    /// Load configuration from a variable lookup (pure; used by tests).
+    /// Load configuration from a variable lookup (no config file;
+    /// used by tests).
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, ApiError> {
+        Self::from_lookup_and_file(get, None)
+    }
+
+    /// Load configuration from a variable lookup plus config-file
+    /// contents (`None` = file absent).
+    pub fn from_lookup_and_file(
+        get: impl Fn(&str) -> Option<String>,
+        config_file: Option<&str>,
+    ) -> Result<Self, ApiError> {
         let bind_raw = get("ZK_API_BIND").unwrap_or_else(|| DEFAULT_BIND.to_string());
         let bind: SocketAddr = bind_raw.parse().map_err(|_| {
             ApiError::Config(format!(
@@ -90,9 +179,7 @@ impl ApiConfig {
 
         let docs_enabled = parse_docs_flag(get("ZK_API_DOCS").as_deref())?;
 
-        let db_path = get("ZK_DB_PATH")
-            .filter(|path| !path.trim().is_empty())
-            .map_or_else(|| PathBuf::from(DEFAULT_DB_PATH), PathBuf::from);
+        let database = resolve_database(&get, config_file)?;
 
         let admin_username = get("ZK_ADMIN_USERNAME").filter(|name| !name.trim().is_empty());
         let admin_password = get("ZK_ADMIN_PASSWORD").filter(|pass| !pass.is_empty());
@@ -142,7 +229,7 @@ impl ApiConfig {
             device_password,
             default_range: Settings::default().range,
             docs_enabled,
-            db_path,
+            database,
             admin_username,
             admin_password,
             sync_interval_secs,
@@ -167,6 +254,204 @@ impl ApiConfig {
         }
         Ok(())
     }
+}
+
+fn config_path_from(get: &impl Fn(&str) -> Option<String>) -> PathBuf {
+    get("ZK_CONFIG_PATH")
+        .filter(|path| !path.trim().is_empty())
+        .map_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH), PathBuf::from)
+}
+
+/// Resolve the database choice: env > config file > default SQLite.
+fn resolve_database(
+    get: &impl Fn(&str) -> Option<String>,
+    config_file: Option<&str>,
+) -> Result<DatabaseConfig, ApiError> {
+    let config_path = config_path_from(get);
+    let env_url = get("ZK_DATABASE_URL").filter(|url| !url.trim().is_empty());
+    let env_path = get("ZK_DB_PATH").filter(|path| !path.trim().is_empty());
+    if env_url.is_some() && env_path.is_some() {
+        return Err(ApiError::Config(
+            "ZK_DATABASE_URL and ZK_DB_PATH are both set; choose one database".into(),
+        ));
+    }
+    if let Some(url) = env_url {
+        let url = url.trim().to_string();
+        zk_store::parse_postgres_url(&url).map_err(|err| ApiError::Config(err.to_string()))?;
+        return Ok(DatabaseConfig {
+            choice: DatabaseChoice::Postgres { url },
+            source: DatabaseSource::Env,
+            config_path,
+        });
+    }
+    if let Some(path) = env_path {
+        return Ok(DatabaseConfig {
+            choice: DatabaseChoice::Sqlite {
+                path: PathBuf::from(path.trim()),
+            },
+            source: DatabaseSource::Env,
+            config_path,
+        });
+    }
+    if let Some(contents) = config_file {
+        if let Some(choice) = parse_config_file(contents)? {
+            return Ok(DatabaseConfig {
+                choice,
+                source: DatabaseSource::Config,
+                config_path,
+            });
+        }
+    }
+    Ok(DatabaseConfig {
+        choice: DatabaseChoice::Sqlite {
+            path: PathBuf::from(DEFAULT_DB_PATH),
+        },
+        source: DatabaseSource::Default,
+        config_path,
+    })
+}
+
+/// Parse the wizard config file:
+///
+/// ```toml
+/// [database]
+/// backend = "postgres"   # or "sqlite"
+/// url = "postgres://…"   # postgres only (contains the password)
+/// path = "./zk.db"       # sqlite only
+/// ```
+///
+/// Deliberately a tiny subset parser (no TOML dependency): sections,
+/// `key = "value"` strings and `#` comments. Unknown keys are ignored
+/// so newer files stay readable; malformed lines are config errors
+/// (without echoing values, which may be the password).
+pub fn parse_config_file(contents: &str) -> Result<Option<DatabaseChoice>, ApiError> {
+    let mut backend: Option<String> = None;
+    let mut url: Option<String> = None;
+    let mut path: Option<String> = None;
+    let mut in_database = false;
+    for (index, raw_line) in contents.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_database = line == "[database]";
+            continue;
+        }
+        if !in_database {
+            continue;
+        }
+        let (key, value) = line.split_once('=').ok_or_else(|| {
+            ApiError::Config(format!(
+                "config file line {} is not key = \"value\"",
+                index + 1
+            ))
+        })?;
+        let value = parse_toml_string(value.trim()).ok_or_else(|| {
+            ApiError::Config(format!(
+                "config file line {}: value must be a quoted string",
+                index + 1
+            ))
+        })?;
+        match key.trim() {
+            "backend" => backend = Some(value),
+            "url" => url = Some(value),
+            "path" => path = Some(value),
+            _ => {}
+        }
+    }
+    match backend.as_deref() {
+        None => Ok(None),
+        Some("sqlite") => Ok(Some(DatabaseChoice::Sqlite {
+            path: path
+                .filter(|path| !path.trim().is_empty())
+                .map_or_else(|| PathBuf::from(DEFAULT_DB_PATH), PathBuf::from),
+        })),
+        Some("postgres" | "postgresql") => {
+            let url = url.ok_or_else(|| {
+                ApiError::Config("config file selects postgres but has no database url".into())
+            })?;
+            zk_store::parse_postgres_url(&url).map_err(|err| ApiError::Config(err.to_string()))?;
+            Ok(Some(DatabaseChoice::Postgres { url }))
+        }
+        Some(other) => Err(ApiError::Config(format!(
+            "config file database backend must be sqlite or postgres (got: {other})"
+        ))),
+    }
+}
+
+fn parse_toml_string(raw: &str) -> Option<String> {
+    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next()? {
+                '\\' => out.push('\\'),
+                '"' => out.push('"'),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                _ => return None,
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+fn toml_escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Persist the wizard's database choice to the config file,
+/// atomically (temp file + rename) and owner-only on Unix — the
+/// PostgreSQL URL inside contains the password. Never commit this
+/// file (it is in `.gitignore`).
+pub fn save_database_choice(path: &Path, choice: &DatabaseChoice) -> Result<(), ApiError> {
+    let contents = match choice {
+        DatabaseChoice::Sqlite { path } => format!(
+            "# zk-attendance-tool configuration (written by the setup wizard)\n\
+             [database]\nbackend = \"sqlite\"\npath = \"{}\"\n",
+            toml_escape(&path.display().to_string())
+        ),
+        DatabaseChoice::Postgres { url } => format!(
+            "# zk-attendance-tool configuration (written by the setup wizard)\n\
+             # Contains the database password: keep this file private,\n\
+             # never commit it to version control.\n\
+             [database]\nbackend = \"postgres\"\nurl = \"{}\"\n",
+            toml_escape(url)
+        ),
+    };
+    let tmp = path.with_extension("toml.tmp");
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        use std::io::Write;
+        let mut file = options.open(&tmp).map_err(|err| {
+            ApiError::Config(format!(
+                "cannot write config file {}: {err}",
+                path.display()
+            ))
+        })?;
+        file.write_all(contents.as_bytes()).map_err(|err| {
+            ApiError::Config(format!(
+                "cannot write config file {}: {err}",
+                path.display()
+            ))
+        })?;
+    }
+    std::fs::rename(&tmp, path).map_err(|err| {
+        ApiError::Config(format!(
+            "cannot write config file {}: {err}",
+            path.display()
+        ))
+    })
 }
 
 /// Parse `ZK_API_DOCS`: unset/empty/`on`/`true`/`1` enables the docs
@@ -209,7 +494,11 @@ mod tests {
         assert_eq!(config.device_password, 0);
         assert_eq!(config.default_range, "172.16.1.0/24");
         assert!(config.docs_enabled);
-        assert_eq!(config.db_path, PathBuf::from("./zk-attendance.db"));
+        assert!(matches!(
+            &config.database.choice,
+            DatabaseChoice::Sqlite { path } if path == &PathBuf::from("./zk-attendance.db")
+        ));
+        assert_eq!(config.database.source, DatabaseSource::Default);
         assert!(config.admin_username.is_none());
     }
 
@@ -264,7 +553,11 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(config.admin_username.as_deref(), Some("admin"));
-        assert_eq!(config.db_path, PathBuf::from("/tmp/zk.db"));
+        assert!(matches!(
+            &config.database.choice,
+            DatabaseChoice::Sqlite { path } if path == &PathBuf::from("/tmp/zk.db")
+        ));
+        assert_eq!(config.database.source, DatabaseSource::Env);
     }
 
     #[test]
@@ -296,5 +589,61 @@ mod tests {
         // An empty token counts as unset.
         let config = ApiConfig::from_lookup(lookup(&[("ZK_API_TOKEN", "")])).unwrap();
         assert!(config.token.is_none());
+    }
+    #[test]
+    fn database_precedence_env_over_config_over_default() {
+        let file =
+            "[database]\nbackend = \"postgres\"\nurl = \"postgres://u:p@db.internal:5433/zk\"\n";
+        // Config file beats default.
+        let config = ApiConfig::from_lookup_and_file(lookup(&[]), Some(file)).unwrap();
+        assert_eq!(config.database.source, DatabaseSource::Config);
+        assert_eq!(
+            config.database.choice.kind(),
+            zk_store::BackendKind::Postgres
+        );
+        assert_eq!(
+            config.database.choice.describe(),
+            "postgres db.internal:5433/zk"
+        );
+        // Env beats config file.
+        let config =
+            ApiConfig::from_lookup_and_file(lookup(&[("ZK_DB_PATH", "/tmp/env.db")]), Some(file))
+                .unwrap();
+        assert_eq!(config.database.source, DatabaseSource::Env);
+        assert_eq!(config.database.choice.kind(), zk_store::BackendKind::Sqlite);
+        // Both env vars = conflict; bad URL = error without the password.
+        assert!(ApiConfig::from_lookup(lookup(&[
+            ("ZK_DATABASE_URL", "postgres://u:p@h/db"),
+            ("ZK_DB_PATH", "/tmp/x.db"),
+        ]))
+        .is_err());
+        let err = ApiConfig::from_lookup(lookup(&[("ZK_DATABASE_URL", "mysql://u:canary@h/db")]))
+            .unwrap_err();
+        assert!(!err.to_string().contains("canary"), "leaked: {err}");
+    }
+
+    #[test]
+    fn config_file_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("zk-config-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("zk-attendance.toml");
+        let choice = DatabaseChoice::Postgres {
+            url: "postgres://u:p%40ss@db.internal:5432/zk".to_string(),
+        };
+        save_database_choice(&path, &choice).unwrap();
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let parsed = parse_config_file(&contents).unwrap().unwrap();
+        assert_eq!(parsed.describe(), "postgres db.internal:5432/zk");
+        let choice = DatabaseChoice::Sqlite {
+            path: PathBuf::from("./data/zk.db"),
+        };
+        save_database_choice(&path, &choice).unwrap();
+        let parsed = parse_config_file(&std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(matches!(parsed, DatabaseChoice::Sqlite { .. }));
+        assert!(parse_config_file("[database]\nbackend = \"oracle\"\n").is_err());
+        assert!(parse_config_file("").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

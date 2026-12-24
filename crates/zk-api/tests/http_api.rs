@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use tower::ServiceExt;
-use zk_api::application::{AuthService, DeviceService};
+use zk_api::application::{AuthService, DeviceService, SetupService};
+use zk_api::config::{DatabaseChoice, DatabaseConfig, DatabaseSource};
 use zk_api::http::{build_router, AppState};
 use zk_api::ports::{
     AttendanceOutcome, DeviceGateway, GatewayError, LiveEvent, LiveSubscription, ProbeOutcome,
@@ -146,6 +147,17 @@ fn app_with(gateway: StubGateway, legacy_token: Option<&str>, docs_enabled: bool
         auth: Arc::new(AuthService::new(
             Arc::clone(&store),
             legacy_token.map(str::to_string),
+        )),
+        setup: Arc::new(SetupService::new(
+            Arc::clone(&store),
+            DatabaseConfig {
+                choice: DatabaseChoice::Sqlite {
+                    path: std::path::PathBuf::from("./zk-attendance.db"),
+                },
+                source: DatabaseSource::Default,
+                config_path: std::env::temp_dir()
+                    .join(format!("zk-test-config-{}.toml", std::process::id())),
+            },
         )),
         docs_enabled,
     };
@@ -558,6 +570,8 @@ async fn setup_status_public_and_flips_after_setup() {
     let before = app.get("/api/v1/auth/setup-status").await;
     assert_eq!(before.status, StatusCode::OK);
     assert_eq!(before.json()["needs_setup"], true);
+    assert_eq!(before.json()["database"]["backend"], "sqlite");
+    assert_eq!(before.json()["database"]["locked"], false);
     // Wrong method is a 405 with Allow, like other public routes.
     let wrong = app.call("POST", "/api/v1/auth/setup-status", "", &[]).await;
     assert_eq!(wrong.status, StatusCode::METHOD_NOT_ALLOWED);
@@ -574,6 +588,74 @@ async fn setup_status_public_and_flips_after_setup() {
     let status = token_app.get("/api/v1/auth/setup-status").await;
     assert_eq!(status.status, StatusCode::OK);
     assert_eq!(status.json()["needs_setup"], true);
+}
+
+#[tokio::test]
+async fn setup_database_test_select_and_lock_after_setup() {
+    let app = app();
+    // PostgreSQL test against an unreachable host: clear 400, and the
+    // password must never be echoed back.
+    let bad = app
+        .call(
+            "POST",
+            "/api/v1/setup/database/test",
+            r#"{"backend":"postgres","host":"127.0.0.1","port":1,"database":"zk","username":"u","password":"canary-value"}"#,
+            &[],
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text());
+    assert!(
+        !bad.text().contains("canary-value"),
+        "leaked: {}",
+        bad.text()
+    );
+
+    // SQLite choice: test then select (live switch + config persist).
+    let dir = std::env::temp_dir().join(format!("zk-setup-db-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("chosen.db");
+    let body = format!(
+        r#"{{"backend":"sqlite","path":"{}"}}"#,
+        db_path.display().to_string().replace('\\', "/")
+    );
+    let tested = app
+        .call("POST", "/api/v1/setup/database/test", &body, &[])
+        .await;
+    assert_eq!(tested.status, StatusCode::OK, "{}", tested.text());
+    assert_eq!(tested.json()["backend"], "sqlite");
+    let selected = app.call("POST", "/api/v1/setup/database", &body, &[]).await;
+    assert_eq!(selected.status, StatusCode::OK, "{}", selected.text());
+    assert_eq!(selected.json()["needs_setup"], true);
+    assert!(db_path.exists(), "selected sqlite file should be created");
+
+    // Admin creation happens on the selected database...
+    let token = app.setup_admin().await;
+    assert_eq!(app.store.user_count().unwrap(), 1);
+    // ...and locks the setup database endpoints forever.
+    for target in ["/api/v1/setup/database/test", "/api/v1/setup/database"] {
+        let locked = app.call("POST", target, &body, &[]).await;
+        assert_eq!(
+            locked.status,
+            StatusCode::CONFLICT,
+            "{target}: {}",
+            locked.text()
+        );
+    }
+    // System info is admin-only and credential-free.
+    let anon = app.get("/api/v1/admin/system").await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    let info = app
+        .call(
+            "GET",
+            "/api/v1/admin/system",
+            "",
+            &[("Authorization", &token)],
+        )
+        .await;
+    assert_eq!(info.status, StatusCode::OK, "{}", info.text());
+    assert_eq!(info.json()["database_backend"], "sqlite");
+    assert_eq!(info.json()["database_source"], "config");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

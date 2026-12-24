@@ -36,8 +36,10 @@ Attendance data is personnel data, so `zk-api` is **safe by default**:
 Pick one:
 
 1. **Dashboard (loopback):** start `zk-api` with defaults, open
-   `http://127.0.0.1:8787/`, create the first admin in the setup
-   form. Then restart with `ZK_API_BIND=0.0.0.0:8787` for LAN access.
+   `http://127.0.0.1:8787/`. The setup wizard walks through
+   language/theme, **database choice** (SQLite or PostgreSQL, with a
+   connection test), then creating the first admin. Then restart
+   with `ZK_API_BIND=0.0.0.0:8787` for LAN access.
 2. **Bootstrap env vars (Docker/systemd/service):** set
    `ZK_ADMIN_USERNAME` + `ZK_ADMIN_PASSWORD` (≥ 8 characters) for the
    first start; the admin is created at startup and the non-loopback
@@ -51,13 +53,63 @@ Pick one:
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `ZK_API_BIND` | `127.0.0.1:8787` | Listen address. `0.0.0.0:8787` for LAN. |
-| `ZK_DB_PATH` | `./zk-attendance.db` | SQLite database file (everything lives here). |
+| `ZK_DB_PATH` | *(unset)* | Force SQLite at this file path (overrides wizard/config file). |
+| `ZK_DATABASE_URL` | *(unset)* | Force PostgreSQL (`postgres://user:password@host:5432/dbname`, `?sslmode=require` for TLS). Overrides wizard/config file. |
+| `ZK_CONFIG_PATH` | `./zk-attendance.toml` | Wizard config file with the database choice. |
 | `ZK_ADMIN_USERNAME` / `ZK_ADMIN_PASSWORD` | *(unset)* | First-run admin bootstrap (both, together). |
 | `ZK_API_TOKEN` | *(unset)* | Legacy admin API key via `X-Api-Key`. Optional once accounts exist. |
 | `ZK_DEVICE_PASSWORD` | `0` | ZKTeco device communication password. |
 | `ZK_API_DOCS` | `on` | `/docs` + `/openapi.json`; set `off` to disable in production if you like. |
 | `ZK_SYNC_INTERVAL_SECS` | *(unset/off)* | Scheduled background sync of known devices. |
 | `ZK_WEBHOOK_URL` / `ZK_WEBHOOK_SECRET` | *(unset)* | Signed punch webhooks (HMAC-SHA256). |
+
+### Choosing the database: SQLite or PostgreSQL
+
+The first-run setup wizard asks which database to use, and the
+choice is saved to `zk-attendance.toml` in the working directory
+(override the location with `ZK_CONFIG_PATH`). That file contains
+the PostgreSQL password when PostgreSQL is chosen — it is written
+owner-only where the OS supports it; keep it private and never
+commit it to version control (it is in `.gitignore`).
+
+Precedence, highest first:
+
+1. **Environment** — `ZK_DATABASE_URL` (PostgreSQL) or `ZK_DB_PATH`
+   (SQLite), for Docker/headless deployments. The wizard then shows
+   the database as locked and cannot change it. Setting both is a
+   startup error.
+2. **Config file** — the wizard's saved choice.
+3. **Default** — SQLite at `./zk-attendance.db`, zero config.
+
+| | SQLite (default) | PostgreSQL |
+|---|---|---|
+| Setup | Nothing to install; one file | You run a PostgreSQL server (≥ 13 recommended) |
+| Best for | Single site, one server process, simple backups | Existing database infrastructure, larger/multi-site data, managed backups/replication |
+| Backup | Dashboard download/restore, or copy the file | `pg_dump` / `pg_restore` (dashboard endpoints return 501) |
+| TLS | n/a (local file) | `sslmode=disable\|prefer\|require` in the URL; rustls with webpki roots, self-signed certs are rejected |
+
+PostgreSQL notes:
+
+- Create an empty database and a user that owns it (the server runs
+  its migrations on first connect; the account needs CREATE TABLE).
+  Example: `createdb zk_attendance` or
+  `CREATE DATABASE zk_attendance OWNER zk;`
+- The wizard's **Test connection** verifies reachability *and*
+  table-creation permission before you commit to the choice.
+- Switching databases later starts **empty** — there is no automatic
+  data migration between backends yet. Attendance history can be
+  re-downloaded from the devices; accounts/API keys must be
+  recreated. To change after setup, stop the server and either edit
+  `zk-attendance.toml` or set the environment variables.
+- Backup: `pg_dump -Fc zk_attendance > backup.dump`, restore with
+  `pg_restore -d zk_attendance backup.dump` while the server is
+  stopped (or into a fresh database, then point the config at it).
+
+With Docker Compose, `docker compose --profile postgres up -d`
+starts a PostgreSQL 16 service alongside the server and points
+`ZK_DATABASE_URL` at it (see `docker-compose.yml`); without the
+profile the server uses SQLite on the `zk-data` volume as before.
+
 
 ## 2. Docker
 
@@ -226,6 +278,8 @@ Windows: allow `zk-api.exe` through Windows Defender Firewall on the
 private profile. Linux: e.g. `sudo ufw allow from 192.168.1.0/24 to any port 8787 proto tcp`.
 
 ## 7. Backup & restore
+
+(SQLite below; on PostgreSQL use `pg_dump`/`pg_restore` — see §1.)
 
 Everything (users, API keys, devices, employees, attendance, audit
 log) is in the single SQLite file. Two ways to back it up:

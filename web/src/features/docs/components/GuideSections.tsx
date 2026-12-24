@@ -13,7 +13,8 @@ export function ConfigSection() { const { td } = useI18n();
   const rows = [
     ['ZK_API_BIND', '127.0.0.1:8787', td('cfg_bind')], ['ZK_API_TOKEN', '—', td('cfg_token')],
     ['ZK_DEVICE_PASSWORD', '0', td('cfg_password')], ['ZK_API_DOCS', 'on', td('cfg_docs')],
-    ['ZK_DB_PATH', './zk-attendance.db', td('cfg_db')], ['ZK_ADMIN_USERNAME / ZK_ADMIN_PASSWORD', '—', td('cfg_admin')],
+    ['ZK_DB_PATH', './zk-attendance.db', td('cfg_db')],
+    ['ZK_DATABASE_URL', '—', td('cfg_database_url')], ['ZK_ADMIN_USERNAME / ZK_ADMIN_PASSWORD', '—', td('cfg_admin')],
     ['ZK_SYNC_INTERVAL_SECS', '0', td('cfg_sync')], ['ZK_WEBHOOK_URL / ZK_WEBHOOK_SECRET', '—', td('cfg_webhook')],
   ].map(([v, d, m]) => ({ key: v, v, d, m }));
   return <Card id="config" title={<><SettingOutlined className="card-title-icon" />{td('config_h')}</>}><Html html={td('config_p')} />

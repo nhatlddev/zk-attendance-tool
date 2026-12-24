@@ -39,7 +39,9 @@ use std::sync::Arc;
 use zk_core::model::Settings;
 use zk_store::Store;
 
-pub use application::{AuthService, DeviceService, LiveHub, SyncService, WebhookNotifier};
+pub use application::{
+    AuthService, DeviceService, LiveHub, SetupService, SyncService, WebhookNotifier,
+};
 pub use config::ApiConfig;
 pub use error::ApiError;
 pub use http::{build_router, AppState};
@@ -51,7 +53,22 @@ pub use ports::DeviceGateway;
 ///
 /// Blocks until the process is stopped; returns on startup failure.
 pub fn run(config: ApiConfig) -> Result<(), ApiError> {
-    let store = Arc::new(Store::open(&config.db_path).map_err(ApiError::from)?);
+    let store = Arc::new(
+        match &config.database.choice {
+            config::DatabaseChoice::Sqlite { path } => Store::open(path),
+            config::DatabaseChoice::Postgres { url } => Store::open_postgres(url),
+        }
+        .map_err(ApiError::from)?,
+    );
+    println!(
+        "zk-api: database {} (source: {})",
+        store.describe(),
+        config.database.source.as_str()
+    );
+    let setup = Arc::new(SetupService::new(
+        Arc::clone(&store),
+        config.database.clone(),
+    ));
     let auth = Arc::new(AuthService::new(Arc::clone(&store), config.token.clone()));
 
     if let (Some(username), Some(password)) = (&config.admin_username, &config.admin_password) {
@@ -89,6 +106,7 @@ pub fn run(config: ApiConfig) -> Result<(), ApiError> {
     let state = AppState {
         devices,
         auth,
+        setup,
         docs_enabled: config.docs_enabled,
     };
 

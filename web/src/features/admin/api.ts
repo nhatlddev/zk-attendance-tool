@@ -1,7 +1,7 @@
 import { api, apiRaw, qs } from '../../shared/api/http';
 import { download } from '../../shared/lib/download';
 import type { Account, Role } from '../auth/types';
-import type { ApiKey, AuditEntry } from './types';
+import type { ApiKey, AuditEntry, SystemInfo } from './types';
 
 export const fetchUsers = async (): Promise<Account[]> =>
   (await api<{ users: Account[] }>('/api/v1/users')).users;
@@ -32,6 +32,9 @@ export interface AuditPage {
 
 export const fetchAuditLog = (page: number, pageSize = 50): Promise<AuditPage> =>
   api<AuditPage>(`/api/v1/audit-log${qs({ limit: pageSize, offset: (page - 1) * pageSize })}`);
+
+export const fetchSystemInfo = (): Promise<SystemInfo> =>
+  api<SystemInfo>('/api/v1/admin/system');
 
 export const downloadBackup = (): Promise<void> =>
   download('/api/v1/admin/backup', 'zk-attendance-backup.db');

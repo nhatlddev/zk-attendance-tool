@@ -11,7 +11,7 @@ attendance platform) and phased plan live in
 | Crate      | Role | Depends on |
 |------------|------|------------|
 | `zk-core`  | Domain + device infrastructure: model types, network-range parsing, scanning, device sessions, live capture. No GUI, no HTTP, no SQL. | `zkteco`, `serde`, `chrono`, … |
-| `zk-store` | Persistence adapter: SQLite schema, migrations, repository API for users/sessions/API keys/devices/employees/attendance/audit. No HTTP, no device access. | `rusqlite` (bundled), `serde`, `chrono` |
+| `zk-store` | Persistence adapter: SQLite **or** PostgreSQL schema, migrations, one repository API for users/sessions/API keys/devices/employees/attendance/audit. No HTTP, no device access. | `rusqlite` (bundled), `postgres` + `r2d2_postgres` + rustls, `serde`, `chrono` |
 | `zk-api`   | Interface: axum HTTP/JSON API server with auth/RBAC, embedded docs. Library (`zk_api`) + thin binary (`zk-api`). | `zk-core`, `zk-store`, `axum`, `tokio`, `argon2`, `sha2`, `getrandom`, `serde`, `chrono` |
 | `zk-app`   | Presentation: egui/eframe desktop GUI, i18n. Consumes `zk-core` `WorkerEvent`s over `mpsc` channels. | `zk-core`, `eframe`/`egui` |
 
@@ -125,8 +125,30 @@ webhook delivery failures.
 
 ## Persistence (zk-store)
 
-Schema v2 (migrations in `crates/zk-store/src/migrations.rs`, tracked
-by `PRAGMA user_version`, applied idempotently on open):
+Two backends behind one `Store` repository API — callers never see
+SQL or dialect. SQLite (default) is a single bundled file; PostgreSQL
+is chosen in the first-run setup wizard or forced with
+`ZK_DATABASE_URL`. `Store` holds the active backend behind an
+`RwLock<Arc<Backend>>`, so the wizard can connect + migrate the chosen
+database and swap it in live without a restart. The wizard endpoints
+(`POST /api/v1/setup/database[/test]`) only work while no account
+exists and never when the environment forces the database; the choice
+persists to `zk-attendance.toml` (`ZK_CONFIG_PATH` overrides the
+location). Precedence: environment > config file > default SQLite.
+Backend implementations live side by side (`store/*.rs` on
+`SqliteStore`, `store/postgres/*.rs` on `PgStore`, an r2d2 pool of
+synchronous clients with rustls TLS) rather than behind a query
+abstraction: the dialects differ exactly where it matters
+(placeholders, `ON CONFLICT`, `ILIKE`, boolean types, `RETURNING`),
+and explicit per-backend SQL is easier to audit than a translation
+layer. Shared pieces are the model types, `like_pattern`, and the
+migration version numbering.
+
+Schema v2 on both backends (SQLite migrations in
+`crates/zk-store/src/migrations.rs` tracked by `PRAGMA user_version`;
+PostgreSQL migrations in `store/postgres/mod.rs` tracked by a
+`zk_schema_migrations` table; both applied idempotently on open,
+timestamps kept as TEXT in identical formats so API JSON matches):
 
 - `users(id, username UNIQUE, password_hash, role, created_at, disabled)`
 - `sessions(token_hash PK, user_id FK CASCADE, expires_at, created_at)`
@@ -143,8 +165,13 @@ attendance download persists the full history (then returns the
 date-filtered view, response shape unchanged). Unknown device fields
 never overwrite stored values; `first_seen` is preserved.
 
-Backup/restore (Phase 4) lives in `zk-store` (`store/backup.rs`) on
-SQLite's online backup API: `GET /api/v1/admin/backup` streams a
+Backup/restore (Phase 4) is SQLite-only: on PostgreSQL the
+endpoints return `501` and operators use `pg_dump`/`pg_restore`
+(the dashboard Admin panel shows this based on
+`GET /api/v1/admin/system`). There is no automatic data migration
+between backends yet — switching databases starts empty (attendance
+can be re-downloaded from devices). The SQLite implementation lives
+in `zk-store` (`store/backup.rs`) on SQLite's online backup API: `GET /api/v1/admin/backup` streams a
 consistent snapshot even mid-write; `POST /api/v1/admin/restore?confirm=true`
 validates the upload (magic header, `integrity_check`, schema version
 not newer than this build, required tables) before swapping it into

@@ -3,12 +3,12 @@
 
 use rusqlite::params;
 
-use super::Store;
+use super::sqlite::SqliteStore;
 use crate::error::StoreResult;
 use crate::model::AuditEntry;
 use crate::now_utc;
 
-impl Store {
+impl SqliteStore {
     /// Append one entry. `actor` is a username, `api-key:<name>`,
     /// `legacy-token`, `anonymous` or `system`.
     pub fn audit(&self, actor: &str, action: &str, detail: &str) -> StoreResult<()> {
