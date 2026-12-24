@@ -11,7 +11,7 @@ export default function DocsPage() {
     ['attendance', 'nav_attendance'], ['live', 'nav_live'], ['errors', 'nav_errors'], ['troubleshooting', 'nav_troubleshooting'],
     ['integration', 'nav_integration'], ['openapi', 'nav_openapi']].map(([href, k]) => ({ key: href, href: `#${href}`, title: td(k) }));
   return <Row gutter={[24, 24]}>
-    <Col xs={24} lg={5}><div className="docs-anchor"><Anchor items={items} offsetTop={90} /></div></Col>
+    <Col xs={24} lg={5}><div className="docs-anchor"><Anchor items={items} offsetTop={24} getContainer={() => document.querySelector<HTMLElement>('.app-content') ?? window} /></div></Col>
     <Col xs={24} lg={19}><Space direction="vertical" size="large" style={{ width: '100%' }}>
       <div><Typography.Title level={2} style={{ marginBottom: 0 }}><BookOutlined className="card-title-icon" />{td('title')}</Typography.Title>
       <Typography.Paragraph type="secondary">{td('subtitle')}</Typography.Paragraph></div>
