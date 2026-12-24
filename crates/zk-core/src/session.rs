@@ -53,6 +53,21 @@ pub(crate) fn connect(config: &DeviceConfig) -> Result<Zk> {
     Ok(zk)
 }
 
+fn progress(
+    tx: &Sender<WorkerEvent>,
+    device: &str,
+    phase: &'static str,
+    processed: Option<usize>,
+    total: Option<usize>,
+) {
+    let _ = tx.send(WorkerEvent::Progress {
+        device: device.to_string(),
+        phase,
+        processed,
+        total,
+    });
+}
+
 /// Read the device identification info and memory capacities.
 pub(crate) fn read_info(
     zk: &mut Zk,
@@ -115,7 +130,9 @@ pub fn spawn_probe(config: DeviceConfig, tx: Sender<WorkerEvent>, stop: Arc<Atom
                 LogKind::ConnectStart,
                 config.ip.clone(),
             );
+            progress(&tx, &scope, "connecting", Some(0), Some(3));
             let mut zk = connect(&config)?;
+            progress(&tx, &scope, "reading_info", Some(1), Some(3));
             event::log(
                 &tx,
                 LogLevel::Trace,
@@ -133,6 +150,7 @@ pub fn spawn_probe(config: DeviceConfig, tx: Sender<WorkerEvent>, stop: Arc<Atom
                 return Ok(());
             }
 
+            progress(&tx, &scope, "reading_users", Some(2), Some(3));
             match zk.get_users() {
                 Ok(users) => {
                     let list: Vec<(String, String)> = users
@@ -190,6 +208,7 @@ pub fn spawn_history(
             if stop.load(Ordering::SeqCst) {
                 return Ok(());
             }
+            progress(&tx, &scope, "connecting", None, None);
             let mut zk = connect(&config)?;
             read_history(&mut zk, &config, &tx, max_records)?;
             let _ = zk.disconnect();
@@ -222,6 +241,7 @@ pub fn read_history(
     let scope = config.ip.clone();
     let started = Instant::now();
 
+    progress(tx, &scope, "reading_users", None, None);
     let users = zk.get_users()?;
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     for user in &users {
@@ -246,6 +266,11 @@ pub fn read_history(
         users.len().to_string(),
     );
 
+    // Record count first so the download phase can show a total;
+    // the protocol streams the block in one call, so `processed`
+    // stays unknown until chunks are handed over below.
+    let expected = zk.read_sizes().ok().map(|sizes| sizes.records as usize);
+    progress(tx, &scope, "downloading", None, expected);
     let mut attendance = zk.get_attendance()?;
     let total = attendance.len();
     attendance.sort_by_key(|a| a.timestamp);
@@ -295,6 +320,8 @@ pub fn read_history(
 
     // Send in chunks: a device with hundreds of thousands of records would freeze the UI in one packet.
     const CHUNK: usize = 25_000;
+    let total_records = records.len();
+    let mut sent = 0usize;
     let mut iter = records.into_iter().peekable();
     loop {
         let mut chunk: Vec<AttendanceRecord> = Vec::with_capacity(CHUNK.min(iter.len()));
@@ -308,6 +335,8 @@ pub fn read_history(
             break;
         }
         let is_last = iter.peek().is_none();
+        sent += chunk.len();
+        progress(tx, &scope, "downloading", Some(sent), Some(total_records));
         let _ = tx.send(WorkerEvent::Attendance {
             device: scope.clone(),
             records: chunk,

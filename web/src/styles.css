@@ -48,3 +48,11 @@ body { overflow: hidden; }
 .db-option { border: 1px solid rgba(127,127,127,.35); border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .2s, background .2s; }
 .db-option:hover { border-color: rgba(22,104,220,.6); }
 .db-option-selected { border-color: #1668dc; background: rgba(22,104,220,.06); }
+
+/* Background job progress panel (shared/components/JobProgress). */
+.job-progress { border: 1px solid rgba(127,127,127,.3); border-radius: 12px; padding: 14px 16px; background: rgba(22,104,220,.05); }
+.job-progress-track { height: 8px; border-radius: 100px; background: rgba(127,127,127,.25); overflow: hidden; }
+.job-progress-bar { height: 100%; width: 40%; border-radius: 100px; background: #1668dc; animation: job-progress-slide 1.2s ease-in-out infinite; }
+.job-progress-bar-failed { width: 100%; background: #ff4d4f; animation: none; }
+@keyframes job-progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .job-progress-bar { animation: none; width: 100%; opacity: .55; } .job-progress-bar-failed { opacity: 1; } }

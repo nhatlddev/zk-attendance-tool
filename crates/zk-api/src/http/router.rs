@@ -85,6 +85,16 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/devices/sync", any(handlers::sync_devices))
         .route("/api/v1/devices/backfill", any(handlers::backfill_device))
         .route("/api/v1/devices/sync/status", any(handlers::sync_status))
+        .route("/api/v1/jobs", any(handlers::jobs))
+        .route("/api/v1/jobs/{id}", any(handlers::job_by_id))
+        .route("/api/v1/jobs/probe", any(handlers::start_probe_job))
+        .route("/api/v1/jobs/scan", any(handlers::start_scan_job))
+        .route("/api/v1/jobs/sync", any(handlers::start_sync_job))
+        .route("/api/v1/jobs/backfill", any(handlers::start_backfill_job))
+        .route(
+            "/api/v1/jobs/attendance",
+            any(handlers::start_attendance_job),
+        )
         .route(
             "/api/v1/stored/devices/{ip}/status-history",
             any(handlers::status_history),

@@ -240,6 +240,22 @@ per-device error), failures recorded in `last_error` + status
 history, never fatal to the server. Sync status reports the
 configured window plus each device's last mode/window/duration.
 
+Long operations also run as **jobs with progress**
+(`application::jobs::JobRegistry`, in-memory, finished jobs expire
+after 10 minutes): `POST /api/v1/jobs/{probe,scan,sync,backfill,
+attendance}` returns `202` + a snapshot, `GET /api/v1/jobs/{id}`
+polls phase/percent/processed/total/stored/elapsed/result. The
+gateway port takes a `ProgressReporter`; zk-core emits
+`WorkerEvent::Progress` (scan reuses `ScanProgress`), and the
+persisting phase inserts in 5 000-row batches so counts move.
+Percent is overall and honest: while a device streams its history
+block in one protocol call the processed count is unknowable, so
+percent stays at the phase floor / `null` (indeterminate bar)
+instead of being invented. Synchronous endpoints are unchanged;
+the dashboard uses jobs for its progress bars. Sync/backfill
+reservations are taken before the job spawns, so overlap is still
+a synchronous `409`.
+
 Webhooks (`ZK_WEBHOOK_URL`, optional `ZK_WEBHOOK_SECRET`): each new
 live punch is POSTed as `{"event":"punch","device":{...},"record":{...},"ts":...}`
 with `X-Zk-Signature: sha256=<HMAC-SHA256 hex>` when a secret is set.

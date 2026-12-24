@@ -23,14 +23,15 @@ use super::dto::{
     SyncRequest,
 };
 use super::export;
+use super::jobs::{JobDevice, JobRegistry, JobSnapshot};
 use super::live::{LiveHub, LiveStreamEvent};
 use super::sync::{
-    SyncDeviceResult, SyncResponse, SyncService, SyncStatusResponse, DEFAULT_SYNC_DAYS,
+    SyncDeviceResult, SyncMode, SyncResponse, SyncService, SyncStatusResponse, DEFAULT_SYNC_DAYS,
 };
 use super::user_id::{normalize_user_id, normalize_users, DEFAULT_USER_ID_WIDTH};
 use super::webhook::{WebhookConfig, WebhookNotifier};
 use crate::error::ApiError;
-use crate::ports::DeviceGateway;
+use crate::ports::{DeviceGateway, ProgressReporter, ProgressUpdate};
 
 /// Largest range one synchronous scan request may cover. The `zk-core`
 /// parser itself allows up to `net::MAX_HOSTS` (65 536), which is far too
@@ -52,7 +53,15 @@ pub struct DeviceService {
     default_range: String,
     live: Arc<LiveHub>,
     sync: Arc<SyncService>,
+    jobs: Arc<JobRegistry>,
     user_id_width: usize,
+}
+
+/// Validated scan inputs.
+struct ScanPlan {
+    range: String,
+    port: u16,
+    targets: Vec<(String, u16)>,
 }
 
 /// Phase 2 runtime options (background sync + webhooks).
@@ -112,6 +121,7 @@ impl DeviceService {
             default_range,
             live,
             sync,
+            jobs: Arc::new(JobRegistry::new()),
             user_id_width: options.user_id_width,
         }
     }
@@ -165,6 +175,169 @@ impl DeviceService {
     pub fn sync_status(&self) -> Result<SyncStatusResponse, ApiError> {
         self.sync.status()
     }
+    // ---- async jobs with progress (dashboard progress bars) ----
+
+    /// Snapshot of one job (`None` when unknown/expired).
+    pub fn job(&self, id: &str) -> Option<JobSnapshot> {
+        self.jobs.get(id)
+    }
+
+    /// Recent jobs, newest first.
+    pub fn jobs(&self) -> Vec<JobSnapshot> {
+        self.jobs.list()
+    }
+
+    fn spawn_job<T, F>(
+        self: &Arc<Self>,
+        kind: &str,
+        device: Option<JobDevice>,
+        work: F,
+    ) -> JobSnapshot
+    where
+        T: serde::Serialize + Send + 'static,
+        F: FnOnce(&Arc<Self>, &ProgressReporter) -> Result<T, ApiError> + Send + 'static,
+    {
+        let (id, reporter) = self.jobs.create(kind, device);
+        let service = Arc::clone(self);
+        let registry = Arc::clone(&self.jobs);
+        let job_id = id.clone();
+        std::thread::spawn(move || match work(&service, &reporter) {
+            Ok(result) => registry.complete(
+                &job_id,
+                serde_json::to_value(result).unwrap_or(serde_json::Value::Null),
+            ),
+            Err(err) => registry.fail(&job_id, err.to_string()),
+        });
+        self.jobs.get(&id).expect("job just created")
+    }
+
+    pub fn start_probe_job(
+        self: &Arc<Self>,
+        actor: &str,
+        request: ProbeRequest,
+    ) -> Result<JobSnapshot, ApiError> {
+        let ip = parse_ip(&request.ip)?;
+        let port = parse_port(request.port)?;
+        let actor = actor.to_string();
+        Ok(self.spawn_job(
+            "probe",
+            Some(JobDevice { ip, port }),
+            move |service, progress| service.probe_progress(&actor, request, progress),
+        ))
+    }
+
+    pub fn start_scan_job(
+        self: &Arc<Self>,
+        actor: &str,
+        range: Option<String>,
+        port: Option<String>,
+    ) -> Result<JobSnapshot, ApiError> {
+        // Validate synchronously so bad ranges fail the POST, not the job.
+        self.scan_targets(range.as_deref(), port.as_deref())?;
+        let actor = actor.to_string();
+        Ok(self.spawn_job("scan", None, move |service, progress| {
+            service.scan_progress(&actor, range.as_deref(), port.as_deref(), progress)
+        }))
+    }
+
+    pub fn start_sync_job(
+        self: &Arc<Self>,
+        actor: &str,
+        request: SyncRequest,
+    ) -> Result<JobSnapshot, ApiError> {
+        let actor = actor.to_string();
+        match request.ip.as_deref() {
+            Some(raw) => {
+                let ip = parse_ip(raw)?;
+                let port = parse_port(request.port)?;
+                // Reserve now so overlap is a synchronous 409.
+                self.sync.reserve(&ip, port, SyncMode::Window)?;
+                let device = JobDevice {
+                    ip: ip.clone(),
+                    port,
+                };
+                Ok(
+                    self.spawn_job("sync", Some(device), move |service, progress| {
+                        Ok::<_, ApiError>(service.sync.run_reserved(
+                            &actor,
+                            &ip,
+                            port,
+                            SyncMode::Window,
+                            progress,
+                        ))
+                        .map(|result| SyncResponse {
+                            results: vec![result],
+                        })
+                    }),
+                )
+            }
+            None => Ok(self.spawn_job("sync", None, move |service, progress| {
+                service.sync.sync_all_progress(&actor, None, progress)
+            })),
+        }
+    }
+
+    pub fn start_backfill_job(
+        self: &Arc<Self>,
+        actor: &str,
+        request: BackfillRequest,
+    ) -> Result<JobSnapshot, ApiError> {
+        let ip = parse_ip(&request.ip)?;
+        let port = parse_port(request.port)?;
+        self.sync.reserve(&ip, port, SyncMode::Backfill)?;
+        let actor = actor.to_string();
+        let device = JobDevice {
+            ip: ip.clone(),
+            port,
+        };
+        Ok(
+            self.spawn_job("backfill", Some(device), move |service, progress| {
+                Ok::<_, ApiError>(service.sync.run_reserved(
+                    &actor,
+                    &ip,
+                    port,
+                    SyncMode::Backfill,
+                    progress,
+                ))
+            }),
+        )
+    }
+
+    pub fn start_attendance_job(
+        self: &Arc<Self>,
+        actor: &str,
+        ip: Option<String>,
+        port: Option<String>,
+        from: Option<String>,
+        to: Option<String>,
+    ) -> Result<JobSnapshot, ApiError> {
+        let ip_raw = ip
+            .as_deref()
+            .ok_or_else(|| ApiError::bad_request("missing required parameter: ip"))?;
+        let device_ip = parse_ip(ip_raw)?;
+        let device_port = match port.as_deref() {
+            Some(raw) => parse_port_str(raw)?,
+            None => DEFAULT_PORT,
+        };
+        let actor = actor.to_string();
+        Ok(self.spawn_job(
+            "attendance",
+            Some(JobDevice {
+                ip: device_ip,
+                port: device_port,
+            }),
+            move |service, progress| {
+                service.attendance_progress(
+                    &actor,
+                    ip.as_deref(),
+                    port.as_deref(),
+                    from.as_deref(),
+                    to.as_deref(),
+                    progress,
+                )
+            },
+        ))
+    }
 
     /// Online/offline transition history of one stored device.
     pub fn status_history(
@@ -209,9 +382,18 @@ impl DeviceService {
     /// Probe one terminal: device info plus its user list. Persists the
     /// device and its employees, and audits the operation.
     pub fn probe(&self, actor: &str, request: ProbeRequest) -> Result<ProbeResponse, ApiError> {
+        self.probe_progress(actor, request, &ProgressReporter::noop())
+    }
+
+    fn probe_progress(
+        &self,
+        actor: &str,
+        request: ProbeRequest,
+        progress: &ProgressReporter,
+    ) -> Result<ProbeResponse, ApiError> {
         let ip = parse_ip(&request.ip)?;
         let port = parse_port(request.port)?;
-        let outcome = match self.gateway.probe(&ip, port) {
+        let outcome = match self.gateway.probe(&ip, port, progress) {
             Ok(outcome) => outcome,
             Err(err) => {
                 let _ = self.store.set_device_status(
@@ -253,12 +435,16 @@ impl DeviceService {
         range: Option<&str>,
         port: Option<&str>,
     ) -> Result<ScanResponse, ApiError> {
-        let range = range.unwrap_or(&self.default_range);
+        self.scan_progress(actor, range, port, &ProgressReporter::noop())
+    }
+
+    fn scan_targets(&self, range: Option<&str>, port: Option<&str>) -> Result<ScanPlan, ApiError> {
+        let range = range.unwrap_or(&self.default_range).to_string();
         let port = match port {
             Some(raw) => parse_port_str(raw)?,
             None => DEFAULT_PORT,
         };
-        let targets = net::parse_targets(range, port)
+        let targets = net::parse_targets(&range, port)
             .map_err(|err| ApiError::bad_request(err.to_string()))?;
         if targets.len() > MAX_SCAN_HOSTS {
             return Err(ApiError::bad_request(format!(
@@ -266,7 +452,26 @@ impl DeviceService {
                 targets.len()
             )));
         }
-        let outcome = self.gateway.scan(targets)?;
+        Ok(ScanPlan {
+            range,
+            port,
+            targets,
+        })
+    }
+
+    fn scan_progress(
+        &self,
+        actor: &str,
+        range: Option<&str>,
+        port: Option<&str>,
+        progress: &ProgressReporter,
+    ) -> Result<ScanResponse, ApiError> {
+        let ScanPlan {
+            range,
+            port,
+            targets,
+        } = self.scan_targets(range, port)?;
+        let outcome = self.gateway.scan(targets, progress)?;
         for device in &outcome.devices {
             self.store.upsert_device(&device_upsert(device), actor)?;
         }
@@ -276,7 +481,7 @@ impl DeviceService {
             &format!("{range} port {port}: {} found", outcome.found),
         );
         Ok(ScanResponse {
-            range: range.to_string(),
+            range,
             found: outcome.found,
             elapsed_ms: outcome.elapsed_ms,
             stopped: outcome.stopped,
@@ -297,6 +502,18 @@ impl DeviceService {
         from: Option<&str>,
         to: Option<&str>,
     ) -> Result<AttendanceResponse, ApiError> {
+        self.attendance_progress(actor, ip, port, from, to, &ProgressReporter::noop())
+    }
+
+    fn attendance_progress(
+        &self,
+        actor: &str,
+        ip: Option<&str>,
+        port: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        progress: &ProgressReporter,
+    ) -> Result<AttendanceResponse, ApiError> {
         let ip_raw = ip.ok_or_else(|| ApiError::bad_request("missing required parameter: ip"))?;
         let ip = parse_ip(ip_raw)?;
         let port = match port {
@@ -311,7 +528,7 @@ impl DeviceService {
             }
         }
 
-        let mut outcome = match self.gateway.attendance(&ip, port) {
+        let mut outcome = match self.gateway.attendance(&ip, port, progress) {
             Ok(outcome) => outcome,
             Err(err) => {
                 let _ = self.store.set_device_status(
@@ -354,7 +571,18 @@ impl DeviceService {
                 },
             })
             .collect();
-        let stored = self.store.insert_attendance(&inserts, actor)?;
+        // Batched insert so job progress moves while persisting.
+        let mut stored = 0usize;
+        for (index, batch) in inserts.chunks(5_000).enumerate() {
+            stored += self.store.insert_attendance(batch, actor)?;
+            let mut update = ProgressUpdate::counts(
+                "persisting",
+                ((index + 1) * 5_000).min(inserts.len()) as u64,
+                Some(inserts.len() as u64),
+            );
+            update.stored = Some(stored as u64);
+            progress.report(update);
+        }
         // Record timestamps use "YYYY-MM-DD HH:MM:SS", so string
         // comparison against the normalized bounds is chronological.
         let records: Vec<_> = outcome

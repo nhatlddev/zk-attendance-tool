@@ -8,5 +8,5 @@ pub mod device_gateway;
 
 pub use device_gateway::{
     AttendanceOutcome, DeviceGateway, GatewayError, LiveEvent, LiveSubscription, ProbeOutcome,
-    ScanOutcome,
+    ProgressReporter, ProgressUpdate, ScanOutcome,
 };

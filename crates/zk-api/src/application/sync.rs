@@ -21,7 +21,7 @@ use serde::Serialize;
 use zk_store::{AttendanceInsert, Store};
 
 use crate::error::ApiError;
-use crate::ports::DeviceGateway;
+use crate::ports::{DeviceGateway, ProgressReporter, ProgressUpdate};
 
 /// Default days of history each sync persists (`ZK_SYNC_DAYS`).
 pub const DEFAULT_SYNC_DAYS: i64 = 7;
@@ -142,7 +142,18 @@ impl SyncService {
     /// Sync one device now within the configured window (blocking).
     /// `409` if a sync/backfill is already running for it.
     pub fn sync_one(&self, actor: &str, ip: &str, port: u16) -> Result<SyncDeviceResult, ApiError> {
-        self.run_one(actor, ip, port, SyncMode::Window)
+        self.run_one(actor, ip, port, SyncMode::Window, &ProgressReporter::noop())
+    }
+
+    /// [`Self::sync_one`] reporting progress (job registry).
+    pub fn sync_one_progress(
+        &self,
+        actor: &str,
+        ip: &str,
+        port: u16,
+        progress: &ProgressReporter,
+    ) -> Result<SyncDeviceResult, ApiError> {
+        self.run_one(actor, ip, port, SyncMode::Window, progress)
     }
 
     /// Backfill one device now: persist its entire attendance
@@ -154,31 +165,65 @@ impl SyncService {
         ip: &str,
         port: u16,
     ) -> Result<SyncDeviceResult, ApiError> {
-        self.run_one(actor, ip, port, SyncMode::Backfill)
+        self.run_one(
+            actor,
+            ip,
+            port,
+            SyncMode::Backfill,
+            &ProgressReporter::noop(),
+        )
     }
 
-    fn run_one(
+    /// [`Self::backfill_one`] reporting progress (job registry).
+    pub fn backfill_one_progress(
+        &self,
+        actor: &str,
+        ip: &str,
+        port: u16,
+        progress: &ProgressReporter,
+    ) -> Result<SyncDeviceResult, ApiError> {
+        self.run_one(actor, ip, port, SyncMode::Backfill, progress)
+    }
+
+    /// Reserve a device for sync/backfill without running it, so
+    /// async job starters can surface `409` synchronously. The
+    /// reservation must be consumed by
+    /// [`Self::run_reserved`] or released with
+    /// [`Self::release_reservation`].
+    pub fn reserve(&self, ip: &str, port: u16, mode: SyncMode) -> Result<(), ApiError> {
+        let mut state = self.lock_state();
+        let entry = state.entry((ip.to_string(), port)).or_default();
+        if entry.running {
+            return Err(ApiError::Conflict(format!(
+                "sync already running for {ip}:{port}"
+            )));
+        }
+        entry.running = true;
+        entry.last_started_at = Some(zk_store::now_utc());
+        entry.last_mode = Some(mode.label().to_string());
+        entry.last_window_days = self.effective_window(mode);
+        Ok(())
+    }
+
+    /// Release a reservation whose run never started.
+    pub fn release_reservation(&self, ip: &str, port: u16) {
+        let mut state = self.lock_state();
+        if let Some(entry) = state.get_mut(&(ip.to_string(), port)) {
+            entry.running = false;
+        }
+    }
+
+    /// Run a previously [`Self::reserve`]d sync/backfill.
+    pub fn run_reserved(
         &self,
         actor: &str,
         ip: &str,
         port: u16,
         mode: SyncMode,
-    ) -> Result<SyncDeviceResult, ApiError> {
-        {
-            let mut state = self.lock_state();
-            let entry = state.entry((ip.to_string(), port)).or_default();
-            if entry.running {
-                return Err(ApiError::Conflict(format!(
-                    "sync already running for {ip}:{port}"
-                )));
-            }
-            entry.running = true;
-            entry.last_started_at = Some(zk_store::now_utc());
-            entry.last_mode = Some(mode.label().to_string());
-            entry.last_window_days = self.effective_window(mode);
-        }
+        progress: &ProgressReporter,
+    ) -> SyncDeviceResult {
         let started = std::time::Instant::now();
-        let mut result = self.run_sync(actor, ip, port, mode);
+        let mut result = self.run_sync(actor, ip, port, mode, progress);
         result.duration_ms = started.elapsed().as_millis() as u64;
         {
             let mut state = self.lock_state();
@@ -206,7 +251,19 @@ impl SyncService {
                 }
             ),
         );
-        Ok(result)
+        result
+    }
+
+    fn run_one(
+        &self,
+        actor: &str,
+        ip: &str,
+        port: u16,
+        mode: SyncMode,
+        progress: &ProgressReporter,
+    ) -> Result<SyncDeviceResult, ApiError> {
+        self.reserve(ip, port, mode)?;
+        Ok(self.run_reserved(actor, ip, port, mode, progress))
     }
 
     /// Window actually applied: `None` means persist everything
@@ -226,6 +283,17 @@ impl SyncService {
         actor: &str,
         only: Option<(&str, u16)>,
     ) -> Result<SyncResponse, ApiError> {
+        self.sync_all_progress(actor, only, &ProgressReporter::noop())
+    }
+
+    /// [`Self::sync_all`] reporting progress: per-record counts for
+    /// a single target, devices-done counts for sync-all.
+    pub fn sync_all_progress(
+        &self,
+        actor: &str,
+        only: Option<(&str, u16)>,
+        progress: &ProgressReporter,
+    ) -> Result<SyncResponse, ApiError> {
         let targets: Vec<(String, u16)> = match only {
             Some((ip, port)) => vec![(ip.to_string(), port)],
             None => self
@@ -235,9 +303,21 @@ impl SyncService {
                 .map(|device| (device.ip, device.port))
                 .collect(),
         };
+        let total = targets.len() as u64;
+        let single = only.is_some();
         let mut results = Vec::new();
-        for (ip, port) in targets {
-            match self.sync_one(actor, &ip, port) {
+        for (index, (ip, port)) in targets.into_iter().enumerate() {
+            if !single {
+                let mut update = ProgressUpdate::counts("syncing", index as u64, Some(total));
+                update.message = Some(format!("{ip}:{port}"));
+                progress.report(update);
+            }
+            let run = if single {
+                self.sync_one_progress(actor, &ip, port, progress)
+            } else {
+                self.sync_one(actor, &ip, port)
+            };
+            match run {
                 Ok(result) => results.push(result),
                 Err(ApiError::Conflict(message)) => results.push(SyncDeviceResult {
                     ip,
@@ -328,7 +408,14 @@ impl SyncService {
         }
     }
 
-    fn run_sync(&self, actor: &str, ip: &str, port: u16, mode: SyncMode) -> SyncDeviceResult {
+    fn run_sync(
+        &self,
+        actor: &str,
+        ip: &str,
+        port: u16,
+        mode: SyncMode,
+        progress: &ProgressReporter,
+    ) -> SyncDeviceResult {
         let fail = |message: String| {
             let _ = self.store.record_sync(ip, port, Some(&message), actor);
             SyncDeviceResult {
@@ -343,7 +430,7 @@ impl SyncService {
                 error: Some(message),
             }
         };
-        let outcome = match self.gateway.attendance(ip, port) {
+        let outcome = match self.gateway.attendance(ip, port, progress) {
             Ok(outcome) => outcome,
             Err(err) => return fail(err.to_string()),
         };
@@ -379,8 +466,37 @@ impl SyncService {
                 source: "history".to_string(),
             })
             .collect();
-        match self.store.insert_attendance(&inserts, actor) {
-            Ok(stored) => {
+        // Persist in batches so the job bar moves during the
+        // (potentially 150k-row) insert, not only at the end.
+        let total_inserts = inserts.len() as u64;
+        let mut stored_total = 0usize;
+        let mut insert_error = None;
+        for (index, batch) in inserts.chunks(5_000).enumerate() {
+            match self.store.insert_attendance(batch, actor) {
+                Ok(stored) => {
+                    stored_total += stored;
+                    let mut update = ProgressUpdate::counts(
+                        "persisting",
+                        ((index + 1) * 5_000).min(inserts.len()) as u64,
+                        Some(total_inserts),
+                    );
+                    update.stored = Some(stored_total as u64);
+                    progress.report(update);
+                }
+                Err(err) => {
+                    insert_error = Some(err);
+                    break;
+                }
+            }
+        }
+        if inserts.is_empty() {
+            let mut update = ProgressUpdate::counts("persisting", 0, Some(0));
+            update.stored = Some(0);
+            progress.report(update);
+        }
+        match insert_error {
+            None => {
+                let stored = stored_total;
                 let _ = self.store.record_sync(ip, port, None, actor);
                 SyncDeviceResult {
                     ip: ip.to_string(),
@@ -394,7 +510,7 @@ impl SyncService {
                     error: None,
                 }
             }
-            Err(err) => fail(err.to_string()),
+            Some(err) => fail(err.to_string()),
         }
     }
 
@@ -426,17 +542,36 @@ mod tests {
     }
 
     impl DeviceGateway for FakeGateway {
-        fn probe(&self, _ip: &str, _port: u16) -> Result<ProbeOutcome, GatewayError> {
+        fn probe(
+            &self,
+            _ip: &str,
+            _port: u16,
+            _progress: &ProgressReporter,
+        ) -> Result<ProbeOutcome, GatewayError> {
             Err(GatewayError::Device("unused".into()))
         }
-        fn scan(&self, _targets: Vec<(String, u16)>) -> Result<ScanOutcome, GatewayError> {
+        fn scan(
+            &self,
+            _targets: Vec<(String, u16)>,
+            _progress: &ProgressReporter,
+        ) -> Result<ScanOutcome, GatewayError> {
             Err(GatewayError::Device("unused".into()))
         }
         fn live(&self, _ip: &str, _port: u16) -> LiveSubscription {
             let (_tx, rx) = std::sync::mpsc::channel();
             LiveSubscription::new(rx, Arc::new(AtomicBool::new(false)))
         }
-        fn attendance(&self, ip: &str, _port: u16) -> Result<AttendanceOutcome, GatewayError> {
+        fn attendance(
+            &self,
+            ip: &str,
+            _port: u16,
+            progress: &ProgressReporter,
+        ) -> Result<AttendanceOutcome, GatewayError> {
+            progress.report(ProgressUpdate::counts(
+                "downloading",
+                self.ages_days.len() as u64,
+                Some(self.ages_days.len() as u64),
+            ));
             if let Some((entered, release)) = &self.block {
                 entered.store(true, Ordering::SeqCst);
                 while !release.load(Ordering::SeqCst) {

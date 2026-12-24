@@ -17,7 +17,7 @@ use zk_core::session::{self, DeviceConfig};
 
 use crate::ports::{
     AttendanceOutcome, DeviceGateway, GatewayError, LiveEvent, LiveSubscription, ProbeOutcome,
-    ScanOutcome,
+    ProgressReporter, ProgressUpdate, ScanOutcome,
 };
 
 /// Gateway backed by real `zk-core` device sessions.
@@ -76,7 +76,12 @@ fn next_event(
 }
 
 impl DeviceGateway for ZkCoreGateway {
-    fn probe(&self, ip: &str, port: u16) -> Result<ProbeOutcome, GatewayError> {
+    fn probe(
+        &self,
+        ip: &str,
+        port: u16,
+        progress: &ProgressReporter,
+    ) -> Result<ProbeOutcome, GatewayError> {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         session::spawn_probe(self.device_config(ip, port), tx, Arc::clone(&stop));
@@ -87,6 +92,18 @@ impl DeviceGateway for ZkCoreGateway {
         let mut failure = None;
         loop {
             match next_event(&rx, deadline, &stop, "device probe")? {
+                WorkerEvent::Progress {
+                    phase,
+                    processed,
+                    total,
+                    ..
+                } => progress.report(ProgressUpdate {
+                    phase: phase.to_string(),
+                    processed: processed.map(|n| n as u64),
+                    total: total.map(|n| n as u64),
+                    stored: None,
+                    message: None,
+                }),
                 WorkerEvent::DeviceInfo(info) => device = Some(info),
                 WorkerEvent::Users { users: list, .. } => users = list,
                 WorkerEvent::TaskFailed {
@@ -113,17 +130,29 @@ impl DeviceGateway for ZkCoreGateway {
         }
     }
 
-    fn scan(&self, targets: Vec<(String, u16)>) -> Result<ScanOutcome, GatewayError> {
+    fn scan(
+        &self,
+        targets: Vec<(String, u16)>,
+        progress: &ProgressReporter,
+    ) -> Result<ScanOutcome, GatewayError> {
         let timeout = self.scan_timeout(targets.len());
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let total_targets = targets.len() as u64;
         let config = ScanConfig::new(targets, &self.settings);
         scan::spawn(config, tx, Arc::clone(&stop));
         let deadline = Instant::now() + timeout;
 
+        progress.report(ProgressUpdate::counts("scanning", 0, Some(total_targets)));
         let mut devices = Vec::new();
         loop {
             match next_event(&rx, deadline, &stop, "device scan")? {
+                WorkerEvent::ScanProgress { checked, total } => {
+                    let mut update =
+                        ProgressUpdate::counts("scanning", checked as u64, Some(total as u64));
+                    update.message = Some(format!("{} found", devices.len()));
+                    progress.report(update);
+                }
                 WorkerEvent::DeviceInfo(info) => devices.push(info),
                 WorkerEvent::ScanDone {
                     found,
@@ -153,7 +182,12 @@ impl DeviceGateway for ZkCoreGateway {
         }
     }
 
-    fn attendance(&self, ip: &str, port: u16) -> Result<AttendanceOutcome, GatewayError> {
+    fn attendance(
+        &self,
+        ip: &str,
+        port: u16,
+        progress: &ProgressReporter,
+    ) -> Result<AttendanceOutcome, GatewayError> {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         // max_records = 0 downloads the full history; the service
@@ -168,6 +202,18 @@ impl DeviceGateway for ZkCoreGateway {
         let mut failure = None;
         loop {
             match next_event(&rx, deadline, &stop, "attendance download")? {
+                WorkerEvent::Progress {
+                    phase,
+                    processed,
+                    total,
+                    ..
+                } => progress.report(ProgressUpdate {
+                    phase: phase.to_string(),
+                    processed: processed.map(|n| n as u64),
+                    total: total.map(|n| n as u64),
+                    stored: None,
+                    message: None,
+                }),
                 WorkerEvent::Users { users: list, .. } => users = list,
                 WorkerEvent::Attendance {
                     records: chunk,

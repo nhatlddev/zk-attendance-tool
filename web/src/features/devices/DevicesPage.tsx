@@ -11,14 +11,18 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useI18n } from '../../i18n';
+import { ApiError } from '../../shared/api/http';
+import JobProgress from '../../shared/components/JobProgress';
 import PageHeader from '../../shared/components/PageHeader';
 import StatusTag from '../../shared/components/StatusTag';
 import TimestampText from '../../shared/components/TimestampText';
+import type { Job, JobKind } from '../../shared/lib/job';
 import { useTablePagination } from '../../shared/lib/pagination';
 import { useAuth } from '../auth/AuthContext';
+import { startBackfillJob, startProbeJob, startScanJob, startSyncJob } from './api';
 import DeviceDetailsDrawer from './components/DeviceDetailsDrawer';
-import { useBackfillDevice, useDevices, useProbeDevice, useScanDevices, useSyncDevices } from './hooks';
-import type { StoredDevice } from './types';
+import { useDevices, useJobRunner } from './hooks';
+import type { DeviceTarget, ScanJobResult, StoredDevice, SyncJobResult, SyncResult } from './types';
 
 export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }) {
   const { t } = useI18n();
@@ -32,29 +36,67 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
   const pagination = useTablePagination(t);
 
   const devices = useDevices();
-  const scan = useScanDevices();
-  const probe = useProbeDevice();
-  const sync = useSyncDevices();
-  const backfill = useBackfillDevice();
-  const busy = scan.isPending || probe.isPending || sync.isPending || backfill.isPending;
 
-  const notify = async (run: () => Promise<string>) => {
+  // Scan/probe/sync/backfill run as background jobs with a progress
+  // panel; the same result toasts as the old synchronous flow fire
+  // when the job settles.
+  const runner = useJobRunner({
+    onDone: (job) => {
+      if (job.kind === 'scan') {
+        const result = job.result as ScanJobResult | null;
+        void message.success(t('foundDevices', { n: result?.found ?? 0 }));
+      } else if (job.kind === 'sync') {
+        const results = (job.result as SyncJobResult | null)?.results ?? [];
+        void message.success(
+          t('syncResult', {
+            ok: results.filter((r) => r.ok).length,
+            total: results.length,
+            stored: results.reduce((sum, r) => sum + r.stored, 0),
+          }),
+        );
+      } else if (job.kind === 'backfill') {
+        const result = job.result as SyncResult | null;
+        if (result && !result.ok) {
+          void message.error(result.error ?? t('error'));
+        } else {
+          void message.success(
+            t('backfillResult', {
+              downloaded: result?.downloaded ?? 0,
+              stored: result?.stored ?? 0,
+            }),
+          );
+        }
+      } else {
+        void message.success(t('done'));
+      }
+    },
+    onFailed: (job) => {
+      void message.error(job.error ?? job.message ?? t('error'));
+    },
+    onPollError: (error) => {
+      void message.error(error.message);
+    },
+  });
+  const { busy } = runner;
+  const runningJob = runner.running ? runner.job : null;
+
+  const startJob = async (starter: () => Promise<Job>) => {
     try {
-      void message.success(await run());
+      await runner.start(starter);
     } catch (error) {
-      void message.error((error as Error).message);
+      // 409 = this device already has a sync/backfill job running.
+      if (error instanceof ApiError && error.status === 409) {
+        void message.warning(t('jobConflict'));
+      } else {
+        void message.error((error as Error).message);
+      }
     }
   };
 
-  const syncDevices = (target?: { ip: string; port: number }) =>
-    notify(async () => {
-      const results = await sync.mutateAsync(target);
-      return t('syncResult', {
-        ok: results.filter((r) => r.ok).length,
-        total: results.length,
-        stored: results.reduce((sum, r) => sum + r.stored, 0),
-      });
-    });
+  const isRunning = (kind: JobKind, target?: DeviceTarget) =>
+    runningJob?.kind === kind &&
+    (target === undefined ||
+      (runningJob.device?.ip === target.ip && runningJob.device?.port === target.port));
 
   const confirmBackfill = (device: StoredDevice) => {
     modal.confirm({
@@ -64,15 +106,7 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
       }),
       okText: t('backfill'),
       cancelText: t('cancel'),
-      onOk: () =>
-        notify(async () => {
-          const result = await backfill.mutateAsync({ ip: device.ip, port: device.port });
-          if (!result.ok) throw new Error(result.error ?? t('done'));
-          return t('backfillResult', {
-            downloaded: result.downloaded,
-            stored: result.stored,
-          });
-        }),
+      onOk: () => startJob(() => startBackfillJob({ ip: device.ip, port: device.port })),
     });
   };
 
@@ -87,28 +121,35 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
             </Button>
             {admin && (
               <>
-                <Input value={range} onChange={(e) => setRange(e.target.value)} style={{ width: 200 }} aria-label={t('scanRange')} />
+                <Input value={range} onChange={(e) => setRange(e.target.value)} style={{ width: 200 }} aria-label={t('scanRange')} disabled={busy} />
                 <Tooltip title={t('scanHint')}>
                   <Button
                     type="primary"
                     icon={<RadarChartOutlined />}
-                    loading={busy}
-                    onClick={() => void notify(async () => t('foundDevices', { n: (await scan.mutateAsync(range)).found }))}
+                    loading={isRunning('scan')}
+                    disabled={busy}
+                    onClick={() => void startJob(() => startScanJob(range))}
                   >
                     {t('scan')}
                   </Button>
                 </Tooltip>
                 <Tooltip title={t('syncAllHint')}>
-                  <Button icon={<SyncOutlined />} loading={busy} onClick={() => void syncDevices()}>
+                  <Button
+                    icon={<SyncOutlined />}
+                    loading={isRunning('sync') && runningJob?.device === null}
+                    disabled={busy}
+                    onClick={() => void startJob(() => startSyncJob())}
+                  >
                     {t('syncAll')}
                   </Button>
                 </Tooltip>
               </>
             )}
           </Space>
+          {runner.job && <JobProgress job={runner.job} />}
           <Table<StoredDevice>
             rowKey={(r) => `${r.ip}:${r.port}`}
-            loading={devices.isPending || busy}
+            loading={devices.isPending}
             dataSource={devices.data ?? []}
             pagination={pagination.paginationProps()}
             locale={{ emptyText: t('noData') }}
@@ -131,7 +172,13 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
                     </Button>
                     {admin && (
                       <Tooltip title={t('probeHint')}>
-                        <Button size="small" icon={<ApiOutlined />} onClick={() => void notify(async () => { await probe.mutateAsync(r); return t('done'); })}>
+                        <Button
+                          size="small"
+                          icon={<ApiOutlined />}
+                          loading={isRunning('probe', r)}
+                          disabled={busy}
+                          onClick={() => void startJob(() => startProbeJob({ ip: r.ip, port: r.port }))}
+                        >
                           {t('probe')}
                         </Button>
                       </Tooltip>
@@ -141,11 +188,8 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
                         <Button
                           size="small"
                           icon={<DownloadOutlined />}
-                          loading={
-                            backfill.isPending &&
-                            backfill.variables?.ip === r.ip &&
-                            backfill.variables?.port === r.port
-                          }
+                          loading={isRunning('backfill', r)}
+                          disabled={busy}
                           onClick={() => confirmBackfill(r)}
                         >
                           {t('backfill')}
@@ -154,7 +198,13 @@ export default function DevicesPage({ goLive }: { goLive: (ip: string) => void }
                     )}
                     {admin && (
                       <Tooltip title={t('syncHint')}>
-                        <Button size="small" icon={<SyncOutlined />} onClick={() => void syncDevices({ ip: r.ip, port: r.port })}>
+                        <Button
+                          size="small"
+                          icon={<SyncOutlined />}
+                          loading={isRunning('sync', r)}
+                          disabled={busy}
+                          onClick={() => void startJob(() => startSyncJob({ ip: r.ip, port: r.port }))}
+                        >
                           {t('syncNow')}
                         </Button>
                       </Tooltip>

@@ -12,7 +12,7 @@ use zk_api::config::{DatabaseChoice, DatabaseConfig, DatabaseSource};
 use zk_api::http::{build_router, AppState};
 use zk_api::ports::{
     AttendanceOutcome, DeviceGateway, GatewayError, LiveEvent, LiveSubscription, ProbeOutcome,
-    ScanOutcome,
+    ProgressReporter, ProgressUpdate, ScanOutcome,
 };
 use zk_core::model::{AttendanceRecord, DeviceInfo, RecordSource};
 use zk_store::Store;
@@ -48,7 +48,13 @@ fn record(timestamp: &str) -> AttendanceRecord {
 }
 
 impl DeviceGateway for StubGateway {
-    fn probe(&self, ip: &str, port: u16) -> Result<ProbeOutcome, GatewayError> {
+    fn probe(
+        &self,
+        ip: &str,
+        port: u16,
+        progress: &ProgressReporter,
+    ) -> Result<ProbeOutcome, GatewayError> {
+        progress.report(ProgressUpdate::counts("reading_users", 2, Some(3)));
         self.check()?;
         Ok(ProbeOutcome {
             device: DeviceInfo {
@@ -63,7 +69,16 @@ impl DeviceGateway for StubGateway {
         })
     }
 
-    fn scan(&self, targets: Vec<(String, u16)>) -> Result<ScanOutcome, GatewayError> {
+    fn scan(
+        &self,
+        targets: Vec<(String, u16)>,
+        progress: &ProgressReporter,
+    ) -> Result<ScanOutcome, GatewayError> {
+        progress.report(ProgressUpdate::counts(
+            "scanning",
+            targets.len() as u64,
+            Some(targets.len() as u64),
+        ));
         self.check()?;
         *self.scanned.lock().unwrap() = targets;
         Ok(ScanOutcome {
@@ -97,7 +112,13 @@ impl DeviceGateway for StubGateway {
         LiveSubscription::new(rx, stop)
     }
 
-    fn attendance(&self, _ip: &str, _port: u16) -> Result<AttendanceOutcome, GatewayError> {
+    fn attendance(
+        &self,
+        _ip: &str,
+        _port: u16,
+        progress: &ProgressReporter,
+    ) -> Result<AttendanceOutcome, GatewayError> {
+        progress.report(ProgressUpdate::counts("downloading", 3, Some(3)));
         self.check()?;
         Ok(AttendanceOutcome {
             records: vec![
@@ -1843,4 +1864,75 @@ async fn timezone_header_converts_audit_timestamps() {
         .as_str()
         .unwrap()
         .contains("X-Timezone"));
+}
+
+#[tokio::test]
+async fn backfill_job_reports_progress_and_result() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let headers = [("Authorization", admin.as_str())];
+
+    // Viewer cannot start or poll jobs.
+    let viewer = create_viewer(&app, &admin).await;
+    let forbidden = app
+        .call(
+            "POST",
+            "/api/v1/jobs/backfill",
+            r#"{"ip":"192.168.1.201"}"#,
+            &[("Authorization", viewer.as_str())],
+        )
+        .await;
+    assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+
+    // Start: 202 with a running snapshot.
+    let started = app
+        .call(
+            "POST",
+            "/api/v1/jobs/backfill",
+            r#"{"ip":"192.168.1.201"}"#,
+            &headers,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::ACCEPTED, "{}", started.text());
+    let job = started.json();
+    assert_eq!(job["kind"], "backfill");
+    assert_eq!(job["device"]["ip"], "192.168.1.201");
+    let id = job["id"].as_str().unwrap().to_string();
+
+    // Poll to completion; stub gateway reports download progress and
+    // the persisting phase reports stored counts.
+    let mut final_job = serde_json::Value::Null;
+    for _ in 0..200 {
+        let polled = app
+            .call("GET", &format!("/api/v1/jobs/{id}"), "", &headers)
+            .await;
+        assert_eq!(polled.status, StatusCode::OK);
+        final_job = polled.json();
+        if final_job["state"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(final_job["state"], "done", "{final_job}");
+    assert_eq!(final_job["phase"], "done");
+    assert_eq!(final_job["percent"], 100.0);
+    assert_eq!(final_job["processed"], 3);
+    assert_eq!(final_job["total"], 3);
+    assert_eq!(final_job["stored"], 3);
+    assert_eq!(final_job["result"]["mode"], "backfill");
+    assert_eq!(final_job["result"]["downloaded"], 3);
+    assert_eq!(final_job["result"]["stored"], 3);
+    assert!(final_job["finished_at"].is_string());
+
+    // Unknown job is a 404; list shows the finished job first.
+    let missing = app.call("GET", "/api/v1/jobs/job-nope", "", &headers).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let list = app.call("GET", "/api/v1/jobs", "", &headers).await;
+    assert_eq!(list.json()["jobs"][0]["id"], id);
+
+    // Scan job validates the range synchronously.
+    let bad_scan = app
+        .call("POST", "/api/v1/jobs/scan?range=banana", "", &headers)
+        .await;
+    assert_eq!(bad_scan.status, StatusCode::BAD_REQUEST);
 }
