@@ -24,7 +24,7 @@ use super::dto::{
 use super::export;
 use super::live::{LiveHub, LiveStreamEvent};
 use super::sync::{SyncResponse, SyncService, SyncStatusResponse};
-use super::user_id::{normalize_user_id, DEFAULT_USER_ID_WIDTH};
+use super::user_id::{normalize_user_id, normalize_users, DEFAULT_USER_ID_WIDTH};
 use super::webhook::{WebhookConfig, WebhookNotifier};
 use crate::error::ApiError;
 use crate::ports::DeviceGateway;
@@ -205,11 +205,7 @@ impl DeviceService {
                 return Err(err.into());
             }
         };
-        let users: Vec<(String, String)> = outcome
-            .users
-            .into_iter()
-            .map(|(user_id, name)| (normalize_user_id(&user_id, self.user_id_width), name))
-            .collect();
+        let users = normalize_users(outcome.users, self.user_id_width);
         self.store
             .upsert_device(&device_upsert(&outcome.device), actor)?;
         self.store.upsert_employees(&ip, port, &users, actor)?;
@@ -319,6 +315,10 @@ impl DeviceService {
         for record in &mut outcome.records {
             record.user_id = normalize_user_id(&record.user_id, self.user_id_width);
         }
+        // Persist the directory read with the history: scan+download
+        // without a probe must still yield employee names.
+        let users = normalize_users(outcome.users, self.user_id_width);
+        self.store.upsert_employees(&ip, port, &users, actor)?;
         let inserts: Vec<AttendanceInsert> = outcome
             .records
             .iter()

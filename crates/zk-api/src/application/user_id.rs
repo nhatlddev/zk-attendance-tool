@@ -43,6 +43,14 @@ pub fn normalize_user_id(user_id: &str, width: usize) -> String {
     format!("{user_id:0>width$}")
 }
 
+/// Normalize a whole `(user_id, name)` directory for persistence.
+pub fn normalize_users(users: Vec<(String, String)>, width: usize) -> Vec<(String, String)> {
+    users
+        .into_iter()
+        .map(|(user_id, name)| (normalize_user_id(&user_id, width), name))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
