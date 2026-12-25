@@ -94,6 +94,9 @@ pub fn run(config: ApiConfig) -> Result<(), ApiError> {
     if config.webhook.is_some() {
         println!("zk-api: punch webhooks enabled");
     }
+    if config.auto_live {
+        println!("zk-api: background live capture enabled");
+    }
     let devices = Arc::new(DeviceService::with_options(
         Arc::new(ZkCoreGateway::new(settings)),
         store,
@@ -103,6 +106,9 @@ pub fn run(config: ApiConfig) -> Result<(), ApiError> {
             sync_days: config.sync_days,
             webhook: config.webhook.clone(),
             user_id_width: config.user_id_width,
+            auto_live: config.auto_live,
+            auto_live_source: config.auto_live_source,
+            config_path: Some(config.database.config_path.clone()),
         },
     ));
     let state = AppState {

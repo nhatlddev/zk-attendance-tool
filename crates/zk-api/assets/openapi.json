@@ -832,6 +832,23 @@
         ],
         "type": "object"
       },
+      "AutoLiveStatusResponse": {
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "active_captures": { "format": "int64", "type": "integer" },
+          "locked": { "type": "boolean" },
+          "source": { "enum": ["env", "config", "default"], "type": "string" }
+        },
+        "required": ["enabled", "active_captures", "locked", "source"],
+        "type": "object"
+      },
+      "SetAutoLiveRequest": {
+        "properties": {
+          "enabled": { "type": "boolean" }
+        },
+        "required": ["enabled"],
+        "type": "object"
+      },
       "DailyAttendanceRow": {
         "properties": {
           "user_id_on_device": { "type": "string" },
@@ -2964,6 +2981,68 @@
           }
         },
         "summary": "Realtime attendance trace (Server-Sent Events)"
+      }
+    },
+    "/api/v1/live/auto": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AutoLiveStatusResponse" }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Background auto-live status (viewer+)",
+        "tags": ["Live"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SetAutoLiveRequest" }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AutoLiveStatusResponse" }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Admin required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Locked by ZK_AUTO_LIVE environment variable"
+          }
+        },
+        "summary": "Enable/disable background auto-live capture (admin)",
+        "tags": ["Live"]
       }
     },
     "/api/v1/reports/daily": {

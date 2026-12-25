@@ -254,6 +254,21 @@ pub struct RestoreResponse {
 
 // ---- stored data ----
 
+/// `GET /api/v1/live/auto` response.
+#[derive(Debug, Serialize)]
+pub struct AutoLiveStatusResponse {
+    pub enabled: bool,
+    pub active_captures: usize,
+    pub locked: bool,
+    pub source: crate::config::DatabaseSource,
+}
+
+/// `PUT /api/v1/live/auto` body.
+#[derive(Debug, Deserialize)]
+pub struct SetAutoLiveRequest {
+    pub enabled: bool,
+}
+
 /// `GET /api/v1/stored/devices` response.
 #[derive(Debug, Serialize)]
 pub struct StoredDevicesResponse {

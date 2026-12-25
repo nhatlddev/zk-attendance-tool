@@ -526,6 +526,7 @@ async fn openapi_spec_is_valid_and_complete() {
         "/api/v1/stored/attendance",
         "/api/v1/stored/employees",
         "/api/v1/stats/overview",
+        "/api/v1/live/auto",
         "/api/v1/reports/daily",
         "/api/v1/reports/monthly",
         "/api/v1/export/attendance.csv",
@@ -2085,4 +2086,41 @@ async fn daily_report_computes_shifts_filters_and_paginates() {
         )
         .await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn auto_live_get_and_put_admin_only() {
+    let app = app();
+    let admin = app.setup_admin().await;
+    let admin_hdr = [("Authorization", admin.as_str())];
+
+    let initial = app.call("GET", "/api/v1/live/auto", "", &admin_hdr).await;
+    assert_eq!(initial.status, StatusCode::OK);
+    assert_eq!(initial.json()["enabled"], false);
+    assert_eq!(initial.json()["locked"], false);
+
+    let enable = app
+        .call(
+            "PUT",
+            "/api/v1/live/auto",
+            r#"{"enabled":true}"#,
+            &admin_hdr,
+        )
+        .await;
+    assert_eq!(enable.status, StatusCode::OK);
+    assert_eq!(enable.json()["enabled"], true);
+
+    let disable = app
+        .call(
+            "PUT",
+            "/api/v1/live/auto",
+            r#"{"enabled":false}"#,
+            &admin_hdr,
+        )
+        .await;
+    assert_eq!(disable.status, StatusCode::OK);
+    assert_eq!(disable.json()["enabled"], false);
+
+    let wrong = app.call("POST", "/api/v1/live/auto", "", &admin_hdr).await;
+    assert_eq!(wrong.status, StatusCode::METHOD_NOT_ALLOWED);
 }

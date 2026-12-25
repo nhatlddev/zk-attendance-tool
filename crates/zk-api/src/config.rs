@@ -14,6 +14,7 @@
 //! | `ZK_USER_ID_WIDTH`    | `8`                  | Zero-pad numeric codes 1-2 digits short of this width (0 = off). |
 //! | `ZK_SYNC_INTERVAL_SECS` | `0`                | Background sync interval seconds (0 = off). |
 //! | `ZK_SYNC_DAYS`        | `7`                  | Days of history each sync persists (0 = all history). |
+//! | `ZK_AUTO_LIVE`        | `off`                | Keep realtime capture running for all known devices. |
 //!
 //! Database choice precedence: `ZK_DATABASE_URL` / `ZK_DB_PATH`
 //! (environment, for Docker/headless) > the config file written by
@@ -150,6 +151,12 @@ pub struct ApiConfig {
     /// Much shorter codes stay unchanged so anomalies remain
     /// visible instead of becoming fake employees.
     pub user_id_width: usize,
+    /// Keep realtime live capture running for every known device
+    /// (`ZK_AUTO_LIVE`, default `false`). Automatically pauses around
+    /// sync/backfill for the same device to avoid ZKTeco socket contention.
+    pub auto_live: bool,
+    /// Where `auto_live` came from (`Env` locks the web UI toggle).
+    pub auto_live_source: DatabaseSource,
     /// See `admin_username`.
     pub admin_password: Option<String>,
 }
@@ -192,7 +199,8 @@ impl ApiConfig {
             _ => 0,
         };
 
-        let docs_enabled = parse_docs_flag(get("ZK_API_DOCS").as_deref())?;
+        let docs_enabled = parse_bool_flag("ZK_API_DOCS", get("ZK_API_DOCS").as_deref(), true)?;
+        let (auto_live, auto_live_source) = resolve_auto_live(&get, config_file)?;
 
         let database = resolve_database(&get, config_file)?;
 
@@ -281,6 +289,8 @@ impl ApiConfig {
             sync_days,
             webhook,
             user_id_width,
+            auto_live,
+            auto_live_source,
         })
     }
 
@@ -358,73 +368,134 @@ fn resolve_database(
     })
 }
 
-/// Parse the wizard config file:
+/// Parsed `zk-attendance.toml` contents.
+#[derive(Debug, Clone, Default)]
+pub struct ConfigFile {
+    pub database: Option<DatabaseChoice>,
+    pub auto_live: Option<bool>,
+}
+
+/// Resolve `auto_live`: `ZK_AUTO_LIVE` env > config file > default `false`.
+fn resolve_auto_live(
+    get: &impl Fn(&str) -> Option<String>,
+    config_file: Option<&str>,
+) -> Result<(bool, DatabaseSource), ApiError> {
+    if let Some(raw) = get("ZK_AUTO_LIVE").filter(|val| !val.trim().is_empty()) {
+        return Ok((
+            parse_bool_flag("ZK_AUTO_LIVE", Some(&raw), false)?,
+            DatabaseSource::Env,
+        ));
+    }
+    if let Some(contents) = config_file {
+        if let Some(enabled) = parse_full_config_file(contents)?.auto_live {
+            return Ok((enabled, DatabaseSource::Config));
+        }
+    }
+    Ok((false, DatabaseSource::Default))
+}
+
+/// Parse the wizard config file (database section only; delegates to
+/// [`parse_full_config_file`]).
+pub fn parse_config_file(contents: &str) -> Result<Option<DatabaseChoice>, ApiError> {
+    Ok(parse_full_config_file(contents)?.database)
+}
+
+/// Parse the full `zk-attendance.toml` config file:
 ///
 /// ```toml
 /// [database]
 /// backend = "postgres"   # or "sqlite"
 /// url = "postgres://…"   # postgres only (contains the password)
 /// path = "./zk.db"       # sqlite only
+///
+/// [live]
+/// auto_live = true
 /// ```
 ///
 /// Deliberately a tiny subset parser (no TOML dependency): sections,
-/// `key = "value"` strings and `#` comments. Unknown keys are ignored
+/// `key = value` lines and `#` comments. Unknown keys are ignored
 /// so newer files stay readable; malformed lines are config errors
 /// (without echoing values, which may be the password).
-pub fn parse_config_file(contents: &str) -> Result<Option<DatabaseChoice>, ApiError> {
+pub fn parse_full_config_file(contents: &str) -> Result<ConfigFile, ApiError> {
     let mut backend: Option<String> = None;
     let mut url: Option<String> = None;
     let mut path: Option<String> = None;
-    let mut in_database = false;
+    let mut auto_live: Option<bool> = None;
+    let mut section = "";
     for (index, raw_line) in contents.lines().enumerate() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if line.starts_with('[') {
-            in_database = line == "[database]";
+            section = line;
             continue;
         }
-        if !in_database {
+        if section != "[database]" && section != "[live]" {
             continue;
         }
-        let (key, value) = line.split_once('=').ok_or_else(|| {
-            ApiError::Config(format!(
-                "config file line {} is not key = \"value\"",
-                index + 1
-            ))
+        let (key, raw_value) = line.split_once('=').ok_or_else(|| {
+            ApiError::Config(format!("config file line {} is not key = value", index + 1))
         })?;
-        let value = parse_toml_string(value.trim()).ok_or_else(|| {
+        let key = key.trim();
+        let raw_value = raw_value.trim();
+        if section == "[live]" {
+            if key == "auto_live" {
+                let unquoted = if raw_value.starts_with('"') {
+                    parse_toml_string(raw_value).ok_or_else(|| {
+                        ApiError::Config(format!(
+                            "config file line {}: invalid quoted string",
+                            index + 1
+                        ))
+                    })?
+                } else {
+                    raw_value.to_string()
+                };
+                auto_live = Some(parse_bool_flag(
+                    "config file auto_live",
+                    Some(&unquoted),
+                    false,
+                )?);
+            }
+            continue;
+        }
+        let value = parse_toml_string(raw_value).ok_or_else(|| {
             ApiError::Config(format!(
                 "config file line {}: value must be a quoted string",
                 index + 1
             ))
         })?;
-        match key.trim() {
+        match key {
             "backend" => backend = Some(value),
             "url" => url = Some(value),
             "path" => path = Some(value),
             _ => {}
         }
     }
-    match backend.as_deref() {
-        None => Ok(None),
-        Some("sqlite") => Ok(Some(DatabaseChoice::Sqlite {
+    let database = match backend.as_deref() {
+        None => None,
+        Some("sqlite") => Some(DatabaseChoice::Sqlite {
             path: path
                 .filter(|path| !path.trim().is_empty())
                 .map_or_else(|| PathBuf::from(DEFAULT_DB_PATH), PathBuf::from),
-        })),
+        }),
         Some("postgres" | "postgresql") => {
             let url = url.ok_or_else(|| {
                 ApiError::Config("config file selects postgres but has no database url".into())
             })?;
             zk_store::parse_postgres_url(&url).map_err(|err| ApiError::Config(err.to_string()))?;
-            Ok(Some(DatabaseChoice::Postgres { url }))
+            Some(DatabaseChoice::Postgres { url })
         }
-        Some(other) => Err(ApiError::Config(format!(
-            "config file database backend must be sqlite or postgres (got: {other})"
-        ))),
-    }
+        Some(other) => {
+            return Err(ApiError::Config(format!(
+                "config file database backend must be sqlite or postgres (got: {other})"
+            )))
+        }
+    };
+    Ok(ConfigFile {
+        database,
+        auto_live,
+    })
 }
 
 fn parse_toml_string(raw: &str) -> Option<String> {
@@ -451,25 +522,59 @@ fn toml_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Persist the wizard's database choice to the config file,
-/// atomically (temp file + rename) and owner-only on Unix — the
-/// PostgreSQL URL inside contains the password. Never commit this
-/// file (it is in `.gitignore`).
+/// Persist the wizard's database choice to the config file while
+/// preserving existing `[live]` settings.
 pub fn save_database_choice(path: &Path, choice: &DatabaseChoice) -> Result<(), ApiError> {
-    let contents = match choice {
-        DatabaseChoice::Sqlite { path } => format!(
-            "# zk-attendance-tool configuration (written by the setup wizard)\n\
-             [database]\nbackend = \"sqlite\"\npath = \"{}\"\n",
-            toml_escape(&path.display().to_string())
-        ),
-        DatabaseChoice::Postgres { url } => format!(
-            "# zk-attendance-tool configuration (written by the setup wizard)\n\
-             # Contains the database password: keep this file private,\n\
-             # never commit it to version control.\n\
-             [database]\nbackend = \"postgres\"\nurl = \"{}\"\n",
-            toml_escape(url)
-        ),
-    };
+    let mut cfg = read_existing_config(path)?;
+    cfg.database = Some(choice.clone());
+    write_config_file(path, &cfg)
+}
+
+/// Persist the `auto_live` toggle to the config file while preserving
+/// existing `[database]` settings.
+pub fn save_auto_live(path: &Path, enabled: bool) -> Result<(), ApiError> {
+    let mut cfg = read_existing_config(path)?;
+    cfg.auto_live = Some(enabled);
+    write_config_file(path, &cfg)
+}
+
+fn read_existing_config(path: &Path) -> Result<ConfigFile, ApiError> {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => parse_full_config_file(&contents),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(ConfigFile::default()),
+        Err(err) => Err(ApiError::Config(format!(
+            "cannot read config file {}: {err}",
+            path.display()
+        ))),
+    }
+}
+
+fn write_config_file(path: &Path, cfg: &ConfigFile) -> Result<(), ApiError> {
+    let mut contents = String::from(
+        "# zk-attendance-tool configuration (may contain database credentials; keep private)\n",
+    );
+    if let Some(choice) = &cfg.database {
+        match choice {
+            DatabaseChoice::Sqlite { path } => {
+                contents.push_str(&format!(
+                    "[database]\nbackend = \"sqlite\"\npath = \"{}\"\n",
+                    toml_escape(&path.display().to_string())
+                ));
+            }
+            DatabaseChoice::Postgres { url } => {
+                contents.push_str(&format!(
+                    "[database]\nbackend = \"postgres\"\nurl = \"{}\"\n",
+                    toml_escape(url)
+                ));
+            }
+        }
+    }
+    if let Some(auto_live) = cfg.auto_live {
+        if cfg.database.is_some() {
+            contents.push('\n');
+        }
+        contents.push_str(&format!("[live]\nauto_live = {auto_live}\n"));
+    }
     let tmp = path.with_extension("toml.tmp");
     {
         let mut options = std::fs::OpenOptions::new();
@@ -501,18 +606,19 @@ pub fn save_database_choice(path: &Path, choice: &DatabaseChoice) -> Result<(), 
     })
 }
 
-/// Parse `ZK_API_DOCS`: unset/empty/`on`/`true`/`1` enables the docs
-/// routes; `off`/`false`/`0` disables them; anything else is a config
-/// error so a typo cannot silently leave the page exposed.
-fn parse_docs_flag(raw: Option<&str>) -> Result<bool, ApiError> {
+/// Parse a boolean env flag: unset/empty yields `default`;
+/// `on`/`true`/`1` yields `true`; `off`/`false`/`0` yields `false`;
+/// anything else is a config error so typos fail loudly.
+fn parse_bool_flag(name: &str, raw: Option<&str>, default: bool) -> Result<bool, ApiError> {
     match raw
         .map(|value| value.trim().to_ascii_lowercase())
         .as_deref()
     {
-        None | Some("" | "on" | "true" | "1") => Ok(true),
+        None | Some("") => Ok(default),
+        Some("on" | "true" | "1") => Ok(true),
         Some("off" | "false" | "0") => Ok(false),
         Some(other) => Err(ApiError::Config(format!(
-            "ZK_API_DOCS must be on/off (got: {other})"
+            "{name} must be on/off (got: {other})"
         ))),
     }
 }
@@ -560,6 +666,24 @@ mod tests {
             assert!(!config.docs_enabled, "raw: {raw:?}");
         }
         assert!(ApiConfig::from_lookup(lookup(&[("ZK_API_DOCS", "maybe")])).is_err());
+        assert!(!ApiConfig::from_lookup(lookup(&[])).unwrap().auto_live);
+        for raw in ["on", "true", "1", " ON "] {
+            assert!(
+                ApiConfig::from_lookup(lookup(&[("ZK_AUTO_LIVE", raw)]))
+                    .unwrap()
+                    .auto_live,
+                "raw: {raw:?}"
+            );
+        }
+        for raw in ["off", "false", "0", " Off ", ""] {
+            assert!(
+                !ApiConfig::from_lookup(lookup(&[("ZK_AUTO_LIVE", raw)]))
+                    .unwrap()
+                    .auto_live,
+                "raw: {raw:?}"
+            );
+        }
+        assert!(ApiConfig::from_lookup(lookup(&[("ZK_AUTO_LIVE", "maybe")])).is_err());
     }
 
     #[test]
@@ -697,10 +821,24 @@ mod tests {
             path: PathBuf::from("./data/zk.db"),
         };
         save_database_choice(&path, &choice).unwrap();
-        let parsed = parse_config_file(&std::fs::read_to_string(&path).unwrap())
-            .unwrap()
-            .unwrap();
-        assert!(matches!(parsed, DatabaseChoice::Sqlite { .. }));
+        save_auto_live(&path, true).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        let full = parse_full_config_file(&saved).unwrap();
+        assert!(matches!(full.database, Some(DatabaseChoice::Sqlite { .. })));
+        assert_eq!(full.auto_live, Some(true));
+        // Updating database preserves auto_live.
+        save_database_choice(&path, &choice).unwrap();
+        let full = parse_full_config_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(full.auto_live, Some(true));
+        // Env overrides config file for auto_live.
+        let env_off =
+            ApiConfig::from_lookup_and_file(lookup(&[("ZK_AUTO_LIVE", "off")]), Some(&saved))
+                .unwrap();
+        assert!(!env_off.auto_live);
+        assert_eq!(env_off.auto_live_source, DatabaseSource::Env);
+        let from_file = ApiConfig::from_lookup_and_file(lookup(&[]), Some(&saved)).unwrap();
+        assert!(from_file.auto_live);
+        assert_eq!(from_file.auto_live_source, DatabaseSource::Config);
         assert!(parse_config_file("[database]\nbackend = \"oracle\"\n").is_err());
         assert!(parse_config_file("").unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);

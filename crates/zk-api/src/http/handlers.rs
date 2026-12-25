@@ -37,7 +37,7 @@ use super::router::AppState;
 use super::timezone::ClientTimezone;
 use crate::application::dto::{
     BackfillRequest, CreateApiKeyRequest, CreateUserRequest, CredentialsRequest,
-    DatabaseChoiceRequest, ProbeRequest, StatusResponse, SyncRequest,
+    DatabaseChoiceRequest, ProbeRequest, SetAutoLiveRequest, StatusResponse, SyncRequest,
 };
 use crate::application::Principal;
 use crate::error::ApiError;
@@ -619,6 +619,42 @@ fn parse_page(raw: Option<&str>, name: &str, default: u32) -> Result<u32, ApiErr
 /// up (read-only). Browser `EventSource` cannot set headers, so
 /// clients authenticate via the session cookie or use fetch streaming
 /// with `Authorization: Bearer` (the docs page does the latter).
+/// `GET / PUT /api/v1/live/auto` — view (viewer+) or toggle (admin)
+/// background live capture across all known devices.
+pub async fn auto_live(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            match method.as_str() {
+                "GET" => {
+                    authenticate(&state, &headers).await?;
+                    let devices = Arc::clone(&state.devices);
+                    let result = blocking(move || Ok(devices.auto_live_status())).await?;
+                    Ok(Response::ok(result))
+                }
+                "PUT" => {
+                    let principal = authenticate_admin(&state, &headers).await?;
+                    let request: SetAutoLiveRequest = parse_body(&body)?;
+                    let devices = Arc::clone(&state.devices);
+                    let actor = principal.actor;
+                    let result =
+                        blocking(move || devices.set_auto_live(&actor, request.enabled)).await?;
+                    Ok(Response::ok(result))
+                }
+                _ => {
+                    authenticate(&state, &headers).await?;
+                    Err(ApiError::MethodNotAllowed("GET, PUT"))
+                }
+            }
+        }
+        .await,
+    )
+}
+
 pub async fn live(
     State(state): State<AppState>,
     method: Method,

@@ -32,6 +32,16 @@ this project adheres to [Semantic Versioning](https://semver.org/).
     8 → 16, `min_idle` 1 → 2).
 
 ### Added
+- Optional background live capture (`ZK_AUTO_LIVE=on|true|1`,
+  default `off`): keeps shared realtime capture running for all
+  known devices (reconciled every 60s and started immediately on
+  probe/scan), persisting punches as `source = "live"` right as
+  employees check in. Shares the exact same session with SSE
+  `/api/v1/live` and automatically pauses/resumes per device
+  around `sync`/`backfill` to avoid ZKTeco TCP socket contention.
+  Includes runtime web toggle endpoints `GET/PUT /api/v1/live/auto`
+  (persisted to `zk-attendance.toml` under `[live]`, locked when
+  `ZK_AUTO_LIVE` is set in env) and a control card on the Live page.
 - Native shift-aware daily attendance endpoint
   `GET /api/v1/reports/daily` (`from`, `to`, `ip`, `user_id`,
   `search`, `schedule_type`, `shift_code`, `override_shift`,

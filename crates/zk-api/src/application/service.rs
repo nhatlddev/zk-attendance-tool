@@ -8,6 +8,8 @@
 //! append an audit-log entry naming the actor.
 
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 use chrono::Datelike;
 use std::sync::Arc;
@@ -18,10 +20,10 @@ use zk_store::{AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, S
 
 use super::daily::{self, ScheduleType, ShiftCode};
 use super::dto::{
-    AttendanceResponse, BackfillRequest, DailyReportResponse, DeviceUserDto, EmployeesResponse,
-    HealthResponse, MonthlyReportResponse, OverviewResponse, ProbeRequest, ProbeResponse,
-    RestoreResponse, ScanResponse, StatusHistoryResponse, StoredAttendanceResponse,
-    StoredDevicesResponse, SyncRequest,
+    AttendanceResponse, AutoLiveStatusResponse, BackfillRequest, DailyReportResponse,
+    DeviceUserDto, EmployeesResponse, HealthResponse, MonthlyReportResponse, OverviewResponse,
+    ProbeRequest, ProbeResponse, RestoreResponse, ScanResponse, StatusHistoryResponse,
+    StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
 };
 use super::export;
 use super::jobs::{JobDevice, JobRegistry, JobSnapshot};
@@ -31,6 +33,7 @@ use super::sync::{
 };
 use super::user_id::{normalize_user_id, normalize_users, DEFAULT_USER_ID_WIDTH};
 use super::webhook::{WebhookConfig, WebhookNotifier};
+use crate::config::{save_auto_live, DatabaseSource};
 use crate::error::ApiError;
 use crate::ports::{DeviceGateway, ProgressReporter, ProgressUpdate};
 
@@ -56,6 +59,8 @@ pub struct DeviceService {
     sync: Arc<SyncService>,
     jobs: Arc<JobRegistry>,
     user_id_width: usize,
+    auto_live_source: Mutex<DatabaseSource>,
+    config_path: Option<PathBuf>,
 }
 
 /// Validated scan inputs.
@@ -73,6 +78,12 @@ pub struct DeviceServiceOptions {
     pub webhook: Option<WebhookConfig>,
     /// Zero-pad numeric employee codes to this width (0 = off).
     pub user_id_width: usize,
+    /// Keep realtime live capture running for every known device.
+    pub auto_live: bool,
+    /// Where `auto_live` came from (`Env` locks the web toggle).
+    pub auto_live_source: DatabaseSource,
+    /// Config file path used to persist runtime toggles (`None` in tests).
+    pub config_path: Option<PathBuf>,
 }
 
 impl Default for DeviceServiceOptions {
@@ -82,6 +93,9 @@ impl Default for DeviceServiceOptions {
             sync_days: DEFAULT_SYNC_DAYS,
             webhook: None,
             user_id_width: DEFAULT_USER_ID_WIDTH,
+            auto_live: false,
+            auto_live_source: DatabaseSource::Default,
+            config_path: None,
         }
     }
 }
@@ -108,6 +122,7 @@ impl DeviceService {
             Arc::clone(&store),
             webhook,
             options.user_id_width,
+            options.auto_live,
         ));
         let sync = Arc::new(SyncService::new(
             Arc::clone(&gateway),
@@ -115,6 +130,7 @@ impl DeviceService {
             options.sync_interval_secs,
             options.sync_days,
             options.user_id_width,
+            Some(Arc::clone(&live)),
         ));
         Self {
             gateway,
@@ -124,12 +140,59 @@ impl DeviceService {
             sync,
             jobs: Arc::new(JobRegistry::new()),
             user_id_width: options.user_id_width,
+            auto_live_source: Mutex::new(options.auto_live_source),
+            config_path: options.config_path,
         }
     }
 
-    /// Start background sync if configured (call inside tokio runtime).
+    pub fn auto_live_status(&self) -> AutoLiveStatusResponse {
+        let source = self
+            .auto_live_source
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or(DatabaseSource::Default);
+        AutoLiveStatusResponse {
+            enabled: self.live.auto_live_enabled(),
+            active_captures: self.live.active_captures(),
+            locked: source == DatabaseSource::Env,
+            source,
+        }
+    }
+
+    pub fn set_auto_live(
+        &self,
+        actor: &str,
+        enabled: bool,
+    ) -> Result<AutoLiveStatusResponse, ApiError> {
+        let source = self
+            .auto_live_source
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or(DatabaseSource::Default);
+        if source == DatabaseSource::Env {
+            return Err(ApiError::Conflict(
+                "auto_live is fixed by ZK_AUTO_LIVE environment variable".to_string(),
+            ));
+        }
+        if let Some(path) = &self.config_path {
+            save_auto_live(path, enabled)?;
+            if let Ok(mut guard) = self.auto_live_source.lock() {
+                *guard = DatabaseSource::Config;
+            }
+        }
+        self.live.set_auto_live(enabled);
+        self.audit(
+            actor,
+            "auto_live",
+            if enabled { "enabled" } else { "disabled" },
+        );
+        Ok(self.auto_live_status())
+    }
+
+    /// Start background sync and auto-live if configured (call inside tokio runtime).
     pub fn start_background(&self) {
         self.sync.start_background();
+        self.live.start_background();
     }
 
     /// Subscribe to a device's realtime stream (shared capture).
@@ -411,6 +474,7 @@ impl DeviceService {
         self.store
             .upsert_device(&device_upsert(&outcome.device), actor)?;
         self.store.upsert_employees(&ip, port, &users, actor)?;
+        self.live.ensure_background(&ip, port);
         self.audit(
             actor,
             "probe",
@@ -475,6 +539,7 @@ impl DeviceService {
         let outcome = self.gateway.scan(targets, progress)?;
         for device in &outcome.devices {
             self.store.upsert_device(&device_upsert(device), actor)?;
+            self.live.ensure_background(&device.ip, device.port);
         }
         self.audit(
             actor,
