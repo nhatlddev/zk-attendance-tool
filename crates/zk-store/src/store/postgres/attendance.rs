@@ -57,7 +57,10 @@ impl PgStore {
              AND ($3::text IS NULL OR a.device_ip = $3) \
              AND ($4::text IS NULL OR a.user_id_on_device = $4) \
              AND ($5::text IS NULL OR a.user_id_on_device ILIKE $5 ESCAPE '\\' \
-                  OR e.name ILIKE $5 ESCAPE '\\')";
+                  OR e.name ILIKE $5 ESCAPE '\\' \
+                  OR EXISTS (SELECT 1 FROM employees e2 \
+                             WHERE e2.user_id_on_device = a.user_id_on_device \
+                               AND e2.name ILIKE $5 ESCAPE '\\'))";
         let pattern = filter.search.as_deref().map(like_pattern);
         let total: i64 = client
             .query_one(
@@ -81,7 +84,11 @@ impl PgStore {
             .query(
                 &format!(
                     "SELECT a.device_ip, a.device_port, a.user_id_on_device, \
-                            e.name AS user_name, a.timestamp, a.status, a.punch, \
+                            COALESCE(NULLIF(e.name, ''), \
+                                     (SELECT e2.name FROM employees e2 \
+                                      WHERE e2.user_id_on_device = a.user_id_on_device \
+                                        AND e2.name <> '' LIMIT 1)) AS user_name, \
+                            a.timestamp, a.status, a.punch, \
                             a.source, a.created_at, a.modified_at, a.created_by, a.modified_by \
                      FROM attendance_records a \
                      LEFT JOIN employees e \

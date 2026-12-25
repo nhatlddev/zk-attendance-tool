@@ -701,10 +701,7 @@ impl DeviceService {
             )));
         }
         let offset = parse_page_value(offset, "offset", 0)?;
-        let search = search
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(|text| normalize_user_id(text, self.user_id_width));
+        let search = normalize_optional_user_id(search, self.user_id_width);
         let (employees, total) = self
             .store
             .search_employees(search.as_deref(), limit, offset)?;
@@ -717,14 +714,24 @@ impl DeviceService {
         })
     }
 
-    /// Monthly summary for `month=YYYY-MM` (defaults to current month).
-    pub fn monthly_report(&self, month: Option<&str>) -> Result<MonthlyReportResponse, ApiError> {
+    /// Monthly summary for `month=YYYY-MM` (defaults to current month),
+    /// optionally filtered by exact `user_id` (normalized) or free-text `search`.
+    pub fn monthly_report(
+        &self,
+        month: Option<&str>,
+        user_id: Option<&str>,
+        search: Option<&str>,
+    ) -> Result<MonthlyReportResponse, ApiError> {
         let month = match month {
             Some(raw) => raw.trim().to_string(),
             None => chrono::Local::now().format("%Y-%m").to_string(),
         };
         let (from, to) = month_bounds(&month)?;
-        let rows = self.store.monthly_summary(&from, &to)?;
+        let user_id = normalize_optional_user_id(user_id, self.user_id_width);
+        let search = normalize_optional_user_id(search, self.user_id_width);
+        let rows = self
+            .store
+            .monthly_summary(&from, &to, user_id.as_deref(), search.as_deref())?;
         Ok(MonthlyReportResponse {
             month,
             count: rows.len(),
@@ -826,6 +833,12 @@ impl DeviceService {
     }
 }
 
+fn normalize_optional_user_id(raw: Option<&str>, user_id_width: usize) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| normalize_user_id(text, user_id_width))
+}
+
 /// Validate explorer/export filter params into a store filter.
 #[allow(clippy::too_many_arguments)]
 fn attendance_filter(
@@ -850,14 +863,8 @@ fn attendance_filter(
         to,
         device_ip: ip.map(parse_ip).transpose()?,
         // Normalize so `123456` and `00123456` both match stored codes.
-        user_id_on_device: user_id
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(|text| normalize_user_id(text, user_id_width)),
-        search: search
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(|text| normalize_user_id(text, user_id_width)),
+        user_id_on_device: normalize_optional_user_id(user_id, user_id_width),
+        search: normalize_optional_user_id(search, user_id_width),
         limit,
         offset,
     })

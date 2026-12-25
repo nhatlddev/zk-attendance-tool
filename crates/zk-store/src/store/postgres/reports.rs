@@ -9,26 +9,26 @@ use crate::store::like_pattern;
 impl PgStore {
     pub fn overview_stats(&self, today: &str, month: &str) -> StoreResult<OverviewStats> {
         let mut client = self.client()?;
-        let mut count = |sql: &str, arg: Option<&str>| -> StoreResult<i64> {
-            let row = match arg {
-                Some(value) => client.query_one(sql, &[&value])?,
-                None => client.query_one(sql, &[])?,
-            };
-            Ok(row.get::<_, i64>(0))
+        let mut count = |sql: &str, args: &[&(dyn postgres::types::ToSql + Sync)]| -> StoreResult<i64> {
+            Ok(client.query_one(sql, args)?.get::<_, i64>(0))
         };
+        let today_from = format!("{today} 00:00:00");
+        let today_to = format!("{today} 23:59:59");
+        let month_from = format!("{month}-01 00:00:00");
+        let month_to = format!("{month}-31 23:59:59");
         Ok(OverviewStats {
-            devices_total: count("SELECT COUNT(*) FROM devices", None)?,
-            devices_online: count("SELECT COUNT(*) FROM devices WHERE status = 'online'", None)?,
-            employees_total: count("SELECT COUNT(*) FROM employees", None)?,
+            devices_total: count("SELECT COUNT(*) FROM devices", &[])?,
+            devices_online: count("SELECT COUNT(*) FROM devices WHERE status = 'online'", &[])?,
+            employees_total: count("SELECT COUNT(DISTINCT user_id_on_device) FROM employees", &[])?,
             punches_today: count(
                 "SELECT COUNT(*) FROM attendance_records \
-                 WHERE substr(timestamp, 1, 10) = $1",
-                Some(today),
+                 WHERE timestamp >= $1 AND timestamp <= $2",
+                &[&today_from, &today_to],
             )?,
             punches_this_month: count(
                 "SELECT COUNT(*) FROM attendance_records \
-                 WHERE substr(timestamp, 1, 7) = $1",
-                Some(month),
+                 WHERE timestamp >= $1 AND timestamp <= $2",
+                &[&month_from, &month_to],
             )?,
         })
     }
@@ -77,8 +77,15 @@ impl PgStore {
         Ok((rows, total))
     }
 
-    pub fn monthly_summary(&self, from: &str, to: &str) -> StoreResult<Vec<MonthlySummaryRow>> {
+    pub fn monthly_summary(
+        &self,
+        from: &str,
+        to: &str,
+        user_id: Option<&str>,
+        search: Option<&str>,
+    ) -> StoreResult<Vec<MonthlySummaryRow>> {
         let mut client = self.client()?;
+        let pattern = search.map(like_pattern);
         let daily = client
             .query(
                 "SELECT a.user_id_on_device AS user_id, \
@@ -91,9 +98,14 @@ impl PgStore {
                         COUNT(*) AS punch_count \
                  FROM attendance_records a \
                  WHERE a.timestamp >= $1 AND a.timestamp <= $2 \
+                   AND ($3::text IS NULL OR a.user_id_on_device = $3) \
+                   AND ($4::text IS NULL OR a.user_id_on_device ILIKE $4 ESCAPE '\\' \
+                        OR EXISTS (SELECT 1 FROM employees e2 \
+                                   WHERE e2.user_id_on_device = a.user_id_on_device \
+                                     AND e2.name ILIKE $4 ESCAPE '\\')) \
                  GROUP BY a.user_id_on_device, substr(a.timestamp, 1, 10) \
                  ORDER BY a.user_id_on_device, date",
-                &[&from, &to],
+                &[&from, &to, &user_id, &pattern],
             )?
             .iter()
             .map(|row| {
