@@ -1478,6 +1478,60 @@ async fn monthly_report_aggregates_punches() {
 }
 
 #[tokio::test]
+async fn monthly_report_filters_by_normalized_user_id_and_search() {
+    let (app, admin) = seeded_app().await;
+    app.store
+        .upsert_employees(
+            "192.168.1.201",
+            4370,
+            &[("00123456".to_string(), "Binh Tran".to_string())],
+            "admin",
+        )
+        .unwrap();
+    app.store
+        .insert_attendance(
+            &[zk_store::AttendanceInsert {
+                device_ip: "192.168.1.201".to_string(),
+                device_port: 4370,
+                user_id_on_device: "00123456".to_string(),
+                timestamp: "2026-12-10 08:00:00".to_string(),
+                status: 1,
+                punch: 0,
+                source: "history".to_string(),
+            }],
+            "admin",
+        )
+        .unwrap();
+    let headers = [("Authorization", admin.as_str())];
+
+    let by_user = app
+        .call(
+            "GET",
+            "/api/v1/reports/monthly?month=2026-12&user_id=123456",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(by_user.status, StatusCode::OK, "{}", by_user.text());
+    let body = by_user.json();
+    assert_eq!(body["count"], 1);
+    assert_eq!(body["rows"][0]["user_id_on_device"], "00123456");
+    assert_eq!(body["rows"][0]["days"].as_array().unwrap().len(), 1);
+
+    let by_name = app
+        .call(
+            "GET",
+            "/api/v1/reports/monthly?month=2026-12&search=binh",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(by_name.status, StatusCode::OK, "{}", by_name.text());
+    assert_eq!(by_name.json()["count"], 1);
+    assert_eq!(by_name.json()["rows"][0]["user_id_on_device"], "00123456");
+}
+
+#[tokio::test]
 async fn export_csv_and_xlsx_with_filters_and_audit() {
     let (app, admin) = seeded_app().await;
     let headers = [("Authorization", admin.as_str())];

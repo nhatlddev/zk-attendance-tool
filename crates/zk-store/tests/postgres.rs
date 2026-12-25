@@ -138,7 +138,7 @@ fn postgres_migrations_idempotent_and_user_crud() {
                 .query_one("SELECT COUNT(*) FROM refinery_schema_history", &[])
                 .unwrap()
                 .get(0);
-            assert_eq!(count, 4);
+            assert_eq!(count, 5);
         }
 
         // Backup/restore are SQLite-only, with a typed error.
@@ -251,7 +251,7 @@ fn postgres_devices_attendance_reports_audit() {
         assert_eq!(stats.punches_this_month, 3);
 
         let monthly = store
-            .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59")
+            .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59", None, None)
             .unwrap();
         assert_eq!(monthly.len(), 2);
         let an = monthly

@@ -970,7 +970,7 @@ pub async fn stored_employees(
     )
 }
 
-/// `GET /api/v1/reports/monthly?month=YYYY-MM`
+/// `GET /api/v1/reports/monthly?month=YYYY-MM&user_id=&search=`
 pub async fn monthly_report(
     State(state): State<AppState>,
     method: Method,
@@ -982,9 +982,19 @@ pub async fn monthly_report(
             authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
-            let month = param(&params, "month").map(str::to_string);
+            let owned: Vec<Option<String>> = ["month", "user_id", "search"]
+                .iter()
+                .map(|name| param(&params, name).map(str::to_string))
+                .collect();
             let devices = Arc::clone(&state.devices);
-            let result = blocking(move || devices.monthly_report(month.as_deref())).await?;
+            let result = blocking(move || {
+                devices.monthly_report(
+                    owned[0].as_deref(),
+                    owned[1].as_deref(),
+                    owned[2].as_deref(),
+                )
+            })
+            .await?;
             Ok(Response::ok(result))
         }
         .await,

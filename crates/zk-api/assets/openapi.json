@@ -2922,6 +2922,24 @@
             }
           },
           {
+            "description": "Exact employee code (on-device user id), normalized when numeric",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Free-text search over employee code or name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "$ref": "#/components/parameters/XTimezone"
           }
         ],

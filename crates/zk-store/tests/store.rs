@@ -386,7 +386,7 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
     }
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
         let user = store.user_by_username("admin").unwrap().unwrap();
         assert_eq!(user.modified_at, user.created_at);
         assert_eq!(user.created_by, "system");
@@ -401,7 +401,7 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
         // Idempotent: reopening does not re-apply.
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
     }
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(path.with_extension("db-wal"));
@@ -518,19 +518,58 @@ fn reports_overview_employees_monthly_and_search() {
     assert_eq!(stats.punches_today, 2);
     assert_eq!(stats.punches_this_month, 4);
 
+    // Same employee enrolled on a second device still counts once in overview_stats.
+    store
+        .upsert_employees(
+            "192.168.1.202",
+            4370,
+            &[("1".to_string(), "An Nguyen".to_string())],
+            "admin",
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .overview_stats("2026-12-23", "2026-12")
+            .unwrap()
+            .employees_total,
+        2
+    );
+
     let (page, total) = store.search_employees(Some("nguyen"), 10, 0).unwrap();
-    assert_eq!(total, 1);
+    assert_eq!(total, 2);
     assert_eq!(page[0].user_id_on_device, "1");
-    let (_, total) = store.search_employees(Some("192.168"), 10, 0).unwrap();
+    let (_, total) = store
+        .search_employees(Some("192.168.1.201"), 10, 0)
+        .unwrap();
     assert_eq!(total, 2);
     // LIKE wildcards in the search term are literal, not patterns.
     let (_, total) = store.search_employees(Some("%"), 10, 0).unwrap();
     assert_eq!(total, 0);
 
     let rows = store
-        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59")
+        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59", None, None)
         .unwrap();
     assert_eq!(rows.len(), 2);
+    let filtered_user = store
+        .monthly_summary(
+            "2026-12-01 00:00:00",
+            "2026-12-31 23:59:59",
+            Some("1"),
+            None,
+        )
+        .unwrap();
+    assert_eq!(filtered_user.len(), 1);
+    assert_eq!(filtered_user[0].user_id_on_device, "1");
+    let filtered_search = store
+        .monthly_summary(
+            "2026-12-01 00:00:00",
+            "2026-12-31 23:59:59",
+            None,
+            Some("binh"),
+        )
+        .unwrap();
+    assert_eq!(filtered_search.len(), 1);
+    assert_eq!(filtered_search[0].user_id_on_device, "2");
     let an = rows
         .iter()
         .find(|row| row.user_id_on_device == "1")
@@ -797,15 +836,16 @@ fn refinery_history_recorded_and_pre_refinery_v3_baselined() {
         store
             .create_user("admin", "hash", Role::Admin, "admin")
             .unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
     }
     let rows = history(&path);
     assert_eq!(
         rows.iter().map(|row| row.0).collect::<Vec<_>>(),
-        vec![1, 2, 3, 4]
+        vec![1, 2, 3, 4, 5]
     );
     assert_eq!(rows[2].1, "audit_columns");
     assert_eq!(rows[3].1, "pad_user_ids");
+    assert_eq!(rows[4].1, "attendance_user_indexes");
     assert!(rows.iter().all(|row| !row.2.is_empty()));
     // Simulate a pre-refinery v3 database (legacy marker only):
     // reopening must baseline the history without re-running SQL
@@ -817,7 +857,7 @@ fn refinery_history_recorded_and_pre_refinery_v3_baselined() {
     }
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
         assert_eq!(store.user_count().unwrap(), 1);
         assert!(store.user_by_username("admin").unwrap().is_some());
     }
@@ -831,7 +871,7 @@ fn refinery_checksum_tamper_is_rejected() {
     remove_db_files(&path);
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
     }
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -855,7 +895,7 @@ fn migration_v4_pads_user_ids_and_dedupes() {
     remove_db_files(&path);
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
     }
     // Roll back to a v3-shaped database holding both code forms:
     // drop refinery history, mark legacy version 3, insert raw rows.
@@ -894,7 +934,7 @@ fn migration_v4_pads_user_ids_and_dedupes() {
         .unwrap();
     }
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 4);
+    assert_eq!(store.schema_version().unwrap(), 5);
     let (employees, total) = store.search_employees(None, 10, 0).unwrap();
     assert_eq!(
         total, 3,
@@ -945,7 +985,7 @@ fn monthly_merges_devices_and_reports_daily_first_last() {
         )
         .unwrap();
     let rows = store
-        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59")
+        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59", None, None)
         .unwrap();
     assert_eq!(rows.len(), 2);
     let scott = rows
@@ -965,4 +1005,17 @@ fn monthly_merges_devices_and_reports_daily_first_last() {
         .find(|row| row.user_id_on_device == "00000999")
         .unwrap();
     assert_eq!(unknown.user_name, None);
+
+    // list_attendance falls back to another device's employee name and matches name search.
+    let (scott_records, scott_total) = store
+        .list_attendance(&AttendanceFilter {
+            search: Some("scott".to_string()),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(scott_total, 4);
+    assert!(scott_records
+        .iter()
+        .all(|r| r.user_name.as_deref() == Some("Scott")));
 }

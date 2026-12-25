@@ -231,5 +231,5 @@ impl Store {
     delegate!(list_audit, (Vec<AuditEntry>, i64), limit: u32, offset: u32);
     delegate!(overview_stats, OverviewStats, today: &str, month: &str);
     delegate!(search_employees, (Vec<Employee>, i64), search: Option<&str>, limit: u32, offset: u32);
-    delegate!(monthly_summary, Vec<MonthlySummaryRow>, from: &str, to: &str);
+    delegate!(monthly_summary, Vec<MonthlySummaryRow>, from: &str, to: &str, user_id: Option<&str>, search: Option<&str>);
 }

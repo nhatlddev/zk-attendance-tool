@@ -18,19 +18,26 @@ impl SqliteStore {
         let count = |sql: &str, args: &[&str]| -> StoreResult<i64> {
             Ok(conn.query_row(sql, rusqlite::params_from_iter(args), |row| row.get(0))?)
         };
+        let today_from = format!("{today} 00:00:00");
+        let today_to = format!("{today} 23:59:59");
+        let month_from = format!("{month}-01 00:00:00");
+        let month_to = format!("{month}-31 23:59:59");
         Ok(OverviewStats {
             devices_total: count("SELECT COUNT(*) FROM devices", &[])?,
             devices_online: count("SELECT COUNT(*) FROM devices WHERE status = 'online'", &[])?,
-            employees_total: count("SELECT COUNT(*) FROM employees", &[])?,
+            employees_total: count(
+                "SELECT COUNT(DISTINCT user_id_on_device) FROM employees",
+                &[],
+            )?,
             punches_today: count(
                 "SELECT COUNT(*) FROM attendance_records \
-                 WHERE substr(timestamp, 1, 10) = ?1",
-                &[today],
+                 WHERE timestamp >= ?1 AND timestamp <= ?2",
+                &[today_from.as_str(), today_to.as_str()],
             )?,
             punches_this_month: count(
                 "SELECT COUNT(*) FROM attendance_records \
-                 WHERE substr(timestamp, 1, 7) = ?1",
-                &[month],
+                 WHERE timestamp >= ?1 AND timestamp <= ?2",
+                &[month_from.as_str(), month_to.as_str()],
             )?,
         })
     }
@@ -84,8 +91,15 @@ impl SqliteStore {
     /// (inclusive): one row per employee across all devices, with
     /// per-day first/last punch detail. Name resolves from any
     /// device's directory row for the (normalized) code.
-    pub fn monthly_summary(&self, from: &str, to: &str) -> StoreResult<Vec<MonthlySummaryRow>> {
+    pub fn monthly_summary(
+        &self,
+        from: &str,
+        to: &str,
+        user_id: Option<&str>,
+        search: Option<&str>,
+    ) -> StoreResult<Vec<MonthlySummaryRow>> {
         let conn = self.lock()?;
+        let pattern = search.map(like_pattern);
         let mut stmt = conn.prepare(
             "SELECT a.user_id_on_device AS user_id, \
                     (SELECT e.name FROM employees e \
@@ -97,10 +111,15 @@ impl SqliteStore {
                     COUNT(*) AS punch_count \
              FROM attendance_records a \
              WHERE a.timestamp >= ?1 AND a.timestamp <= ?2 \
+               AND (?3 IS NULL OR a.user_id_on_device = ?3) \
+               AND (?4 IS NULL OR a.user_id_on_device LIKE ?4 ESCAPE '\\' \
+                    OR EXISTS (SELECT 1 FROM employees e2 \
+                               WHERE e2.user_id_on_device = a.user_id_on_device \
+                                 AND e2.name LIKE ?4 ESCAPE '\\')) \
              GROUP BY a.user_id_on_device, substr(a.timestamp, 1, 10) \
              ORDER BY a.user_id_on_device, date",
         )?;
-        let rows = stmt.query_map(params![from, to], |row| {
+        let rows = stmt.query_map(params![from, to, user_id, pattern], |row| {
             Ok((
                 row.get::<_, String>("user_id")?,
                 row.get::<_, Option<String>>("user_name")?,
