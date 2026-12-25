@@ -538,7 +538,9 @@ fn reports_overview_employees_monthly_and_search() {
     let (page, total) = store.search_employees(Some("nguyen"), 10, 0).unwrap();
     assert_eq!(total, 2);
     assert_eq!(page[0].user_id_on_device, "1");
-    let (_, total) = store.search_employees(Some("192.168.1.201"), 10, 0).unwrap();
+    let (_, total) = store
+        .search_employees(Some("192.168.1.201"), 10, 0)
+        .unwrap();
     assert_eq!(total, 2);
     // LIKE wildcards in the search term are literal, not patterns.
     let (_, total) = store.search_employees(Some("%"), 10, 0).unwrap();
@@ -549,12 +551,22 @@ fn reports_overview_employees_monthly_and_search() {
         .unwrap();
     assert_eq!(rows.len(), 2);
     let filtered_user = store
-        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59", Some("1"), None)
+        .monthly_summary(
+            "2026-12-01 00:00:00",
+            "2026-12-31 23:59:59",
+            Some("1"),
+            None,
+        )
         .unwrap();
     assert_eq!(filtered_user.len(), 1);
     assert_eq!(filtered_user[0].user_id_on_device, "1");
     let filtered_search = store
-        .monthly_summary("2026-12-01 00:00:00", "2026-12-31 23:59:59", None, Some("binh"))
+        .monthly_summary(
+            "2026-12-01 00:00:00",
+            "2026-12-31 23:59:59",
+            None,
+            Some("binh"),
+        )
         .unwrap();
     assert_eq!(filtered_search.len(), 1);
     assert_eq!(filtered_search[0].user_id_on_device, "2");

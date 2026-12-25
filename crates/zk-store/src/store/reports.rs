@@ -25,7 +25,10 @@ impl SqliteStore {
         Ok(OverviewStats {
             devices_total: count("SELECT COUNT(*) FROM devices", &[])?,
             devices_online: count("SELECT COUNT(*) FROM devices WHERE status = 'online'", &[])?,
-            employees_total: count("SELECT COUNT(DISTINCT user_id_on_device) FROM employees", &[])?,
+            employees_total: count(
+                "SELECT COUNT(DISTINCT user_id_on_device) FROM employees",
+                &[],
+            )?,
             punches_today: count(
                 "SELECT COUNT(*) FROM attendance_records \
                  WHERE timestamp >= ?1 AND timestamp <= ?2",

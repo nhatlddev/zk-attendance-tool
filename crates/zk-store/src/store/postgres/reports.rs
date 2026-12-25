@@ -9,9 +9,10 @@ use crate::store::like_pattern;
 impl PgStore {
     pub fn overview_stats(&self, today: &str, month: &str) -> StoreResult<OverviewStats> {
         let mut client = self.client()?;
-        let mut count = |sql: &str, args: &[&(dyn postgres::types::ToSql + Sync)]| -> StoreResult<i64> {
-            Ok(client.query_one(sql, args)?.get::<_, i64>(0))
-        };
+        let mut count =
+            |sql: &str, args: &[&(dyn postgres::types::ToSql + Sync)]| -> StoreResult<i64> {
+                Ok(client.query_one(sql, args)?.get::<_, i64>(0))
+            };
         let today_from = format!("{today} 00:00:00");
         let today_to = format!("{today} 23:59:59");
         let month_from = format!("{month}-01 00:00:00");
@@ -19,7 +20,10 @@ impl PgStore {
         Ok(OverviewStats {
             devices_total: count("SELECT COUNT(*) FROM devices", &[])?,
             devices_online: count("SELECT COUNT(*) FROM devices WHERE status = 'online'", &[])?,
-            employees_total: count("SELECT COUNT(DISTINCT user_id_on_device) FROM employees", &[])?,
+            employees_total: count(
+                "SELECT COUNT(DISTINCT user_id_on_device) FROM employees",
+                &[],
+            )?,
             punches_today: count(
                 "SELECT COUNT(*) FROM attendance_records \
                  WHERE timestamp >= $1 AND timestamp <= $2",
