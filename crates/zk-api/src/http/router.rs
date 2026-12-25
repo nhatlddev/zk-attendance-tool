@@ -101,6 +101,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/stats/overview", any(handlers::stats_overview))
         .route("/api/v1/stored/employees", any(handlers::stored_employees))
+        .route("/api/v1/reports/daily", any(handlers::daily_report))
         .route("/api/v1/reports/monthly", any(handlers::monthly_report))
         .route(
             "/api/v1/export/attendance.csv",

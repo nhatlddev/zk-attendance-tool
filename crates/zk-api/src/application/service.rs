@@ -16,11 +16,12 @@ use zk_core::model::{DeviceInfo, RecordSource};
 use zk_core::net::{self, DEFAULT_PORT};
 use zk_store::{AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, Store};
 
+use super::daily::{self, ScheduleType, ShiftCode};
 use super::dto::{
-    AttendanceResponse, BackfillRequest, DeviceUserDto, EmployeesResponse, HealthResponse,
-    MonthlyReportResponse, OverviewResponse, ProbeRequest, ProbeResponse, RestoreResponse,
-    ScanResponse, StatusHistoryResponse, StoredAttendanceResponse, StoredDevicesResponse,
-    SyncRequest,
+    AttendanceResponse, BackfillRequest, DailyReportResponse, DeviceUserDto, EmployeesResponse,
+    HealthResponse, MonthlyReportResponse, OverviewResponse, ProbeRequest, ProbeResponse,
+    RestoreResponse, ScanResponse, StatusHistoryResponse, StoredAttendanceResponse,
+    StoredDevicesResponse, SyncRequest,
 };
 use super::export;
 use super::jobs::{JobDevice, JobRegistry, JobSnapshot};
@@ -637,6 +638,7 @@ impl DeviceService {
         search: Option<&str>,
         limit: Option<&str>,
         offset: Option<&str>,
+        skip_total: bool,
     ) -> Result<StoredAttendanceResponse, ApiError> {
         let limit = parse_page_value(limit, "limit", DEFAULT_PAGE_LIMIT)?;
         if limit == 0 || limit > MAX_PAGE_LIMIT {
@@ -645,7 +647,7 @@ impl DeviceService {
             )));
         }
         let offset = parse_page_value(offset, "offset", 0)?;
-        let filter = attendance_filter(
+        let mut filter = attendance_filter(
             from,
             to,
             ip,
@@ -655,6 +657,7 @@ impl DeviceService {
             offset,
             self.user_id_width,
         )?;
+        filter.skip_total = skip_total;
         let (records, total) = self.store.list_attendance(&filter)?;
         Ok(StoredAttendanceResponse {
             total,
@@ -735,6 +738,102 @@ impl DeviceService {
         Ok(MonthlyReportResponse {
             month,
             count: rows.len(),
+            rows,
+        })
+    }
+
+    /// Shift-aware daily attendance summary, computed and paginated in Rust.
+    #[allow(clippy::too_many_arguments)]
+    pub fn daily_report(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+        ip: Option<&str>,
+        user_id: Option<&str>,
+        search: Option<&str>,
+        schedule_type: Option<&str>,
+        shift_code: Option<&str>,
+        override_shift: Option<&str>,
+        limit: Option<&str>,
+        offset: Option<&str>,
+    ) -> Result<DailyReportResponse, ApiError> {
+        let today = chrono::Local::now().date_naive();
+        let from_date = match from {
+            Some(raw) => parse_date(raw, "from")?,
+            None => today.with_day(1).unwrap_or(today),
+        };
+        let to_date = match to {
+            Some(raw) => parse_date(raw, "to")?,
+            None => today,
+        };
+        if from_date > to_date {
+            return Err(ApiError::bad_request("from must not be after to"));
+        }
+        let device_ip = ip.map(parse_ip).transpose()?;
+        let user_id = normalize_optional_user_id(user_id, self.user_id_width);
+        let search = normalize_optional_user_id(search, self.user_id_width);
+        let schedule_type = schedule_type
+            .map(|raw| {
+                ScheduleType::parse(raw).ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "invalid schedule_type: {raw} (expected OFFICE or SHIFT)"
+                    ))
+                })
+            })
+            .transpose()?;
+        let shift_filter = shift_code
+            .map(|raw| {
+                ShiftCode::parse(raw).ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "invalid shift_code: {raw} (expected OFFICE, SHIFT_1, SHIFT_2, or SHIFT_3)"
+                    ))
+                })
+            })
+            .transpose()?;
+        let override_shift = override_shift
+            .map(|raw| {
+                ShiftCode::parse(raw).ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "invalid override_shift: {raw} (expected OFFICE, SHIFT_1, SHIFT_2, or SHIFT_3)"
+                    ))
+                })
+            })
+            .transpose()?;
+        let limit = parse_page_value(limit, "limit", DEFAULT_PAGE_LIMIT)?;
+        if limit == 0 || limit > MAX_PAGE_LIMIT {
+            return Err(ApiError::bad_request(format!(
+                "limit must be between 1 and {MAX_PAGE_LIMIT}"
+            )));
+        }
+        let offset = parse_page_value(offset, "offset", 0)?;
+        let (fetch_from, fetch_to) = daily::fetch_bounds(from_date, to_date, schedule_type);
+        let (punches, names) = self.store.daily_punches(
+            &fetch_from,
+            &fetch_to,
+            device_ip.as_deref(),
+            user_id.as_deref(),
+            search.as_deref(),
+        )?;
+        let all_rows = daily::build_daily_rows(
+            punches,
+            &names,
+            from_date,
+            to_date,
+            schedule_type,
+            override_shift,
+            shift_filter,
+        );
+        let total = all_rows.len() as i64;
+        let start = (offset as usize).min(all_rows.len());
+        let end = start.saturating_add(limit as usize).min(all_rows.len());
+        let rows = all_rows[start..end].to_vec();
+        Ok(DailyReportResponse {
+            from: from_date.format("%Y-%m-%d").to_string(),
+            to: to_date.format("%Y-%m-%d").to_string(),
+            total,
+            count: rows.len(),
+            limit,
+            offset,
             rows,
         })
     }
@@ -867,6 +966,15 @@ fn attendance_filter(
         search: normalize_optional_user_id(search, user_id_width),
         limit,
         offset,
+        skip_total: false,
+    })
+}
+
+/// `YYYY-MM-DD` -> validated calendar date.
+fn parse_date(raw: &str, name: &str) -> Result<chrono::NaiveDate, ApiError> {
+    let trimmed = raw.trim();
+    chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+        ApiError::bad_request(format!("invalid {name}: {trimmed} (expected YYYY-MM-DD)"))
     })
 }
 

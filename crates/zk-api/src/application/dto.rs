@@ -261,6 +261,18 @@ pub struct StoredDevicesResponse {
     pub devices: Vec<StoredDevice>,
 }
 
+/// `GET /api/v1/reports/daily` response (one page plus total).
+#[derive(Debug, Serialize)]
+pub struct DailyReportResponse {
+    pub from: String,
+    pub to: String,
+    pub total: i64,
+    pub count: usize,
+    pub limit: u32,
+    pub offset: u32,
+    pub rows: Vec<super::daily::DailyAttendanceRow>,
+}
+
 /// `GET /api/v1/stored/attendance` response (one page plus total).
 #[derive(Debug, Serialize)]
 pub struct StoredAttendanceResponse {

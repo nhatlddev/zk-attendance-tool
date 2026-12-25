@@ -237,6 +237,9 @@ pub struct AttendanceFilter {
     pub search: Option<String>,
     pub limit: u32,
     pub offset: u32,
+    /// When `true`, skip the `SELECT COUNT(*)` query and return `total = 0`.
+    /// Useful for subsequent batches when a caller already knows the total.
+    pub skip_total: bool,
 }
 
 /// One audit-log entry: who did what, when. `detail` must never contain

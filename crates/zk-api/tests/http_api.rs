@@ -526,6 +526,7 @@ async fn openapi_spec_is_valid_and_complete() {
         "/api/v1/stored/attendance",
         "/api/v1/stored/employees",
         "/api/v1/stats/overview",
+        "/api/v1/reports/daily",
         "/api/v1/reports/monthly",
         "/api/v1/export/attendance.csv",
         "/api/v1/export/attendance.xlsx",
@@ -1989,4 +1990,99 @@ async fn backfill_job_reports_progress_and_result() {
         .call("POST", "/api/v1/jobs/scan?range=banana", "", &headers)
         .await;
     assert_eq!(bad_scan.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn daily_report_computes_shifts_filters_and_paginates() {
+    use zk_store::AttendanceInsert;
+    let app = app();
+    let admin = app.setup_admin().await;
+    let headers = [
+        ("Authorization", admin.as_str()),
+        ("X-Timezone", "Asia/Bangkok"),
+    ];
+    app.store
+        .upsert_employees(
+            "10.0.0.1",
+            4370,
+            &[
+                ("00000001".to_string(), "An Nguyen".to_string()),
+                ("00000002".to_string(), "Binh Tran".to_string()),
+            ],
+            "test",
+        )
+        .unwrap();
+    let rec = |uid: &str, ts: &str| AttendanceInsert {
+        device_ip: "10.0.0.1".to_string(),
+        device_port: 4370,
+        user_id_on_device: uid.to_string(),
+        timestamp: ts.to_string(),
+        status: 1,
+        punch: 0,
+        source: "history".to_string(),
+    };
+    app.store
+        .insert_attendance(
+            &[
+                rec("00000001", "2026-12-24 07:25:00"),
+                rec("00000001", "2026-12-24 16:35:00"),
+                rec("00000002", "2026-12-24 21:55:00"),
+                rec("00000002", "2026-12-25 07:05:00"),
+            ],
+            "test",
+        )
+        .unwrap();
+
+    let all = app
+        .call(
+            "GET",
+            "/api/v1/reports/daily?from=2026-12-24&to=2026-12-24&limit=1&offset=0",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(all.status, StatusCode::OK);
+    let body = all.json();
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["count"], 1);
+    assert_eq!(body["rows"][0]["user_id_on_device"], "00000001");
+    assert_eq!(body["rows"][0]["user_name"], "An Nguyen");
+    assert_eq!(body["rows"][0]["shift"], "OFFICE");
+    assert_eq!(body["rows"][0]["work_minutes"], 490);
+
+    let shift3 = app
+        .call(
+            "GET",
+            "/api/v1/reports/daily?from=2026-12-24&to=2026-12-24&shift_code=SHIFT_3",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(shift3.status, StatusCode::OK);
+    let s3 = shift3.json();
+    assert_eq!(s3["total"], 1);
+    assert_eq!(s3["rows"][0]["user_id_on_device"], "00000002");
+    assert_eq!(s3["rows"][0]["check_out"], "2026-12-25 07:05:00");
+    assert_eq!(s3["rows"][0]["crosses_midnight"], true);
+
+    let search = app
+        .call(
+            "GET",
+            "/api/v1/reports/daily?from=2026-12-24&to=2026-12-24&search=binh",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(search.json()["total"], 1);
+    assert_eq!(search.json()["rows"][0]["user_id_on_device"], "00000002");
+
+    let bad = app
+        .call(
+            "GET",
+            "/api/v1/reports/daily?from=2026-12-25&to=2026-12-24",
+            "",
+            &headers,
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }

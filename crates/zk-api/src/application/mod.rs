@@ -7,6 +7,7 @@
 //! writes SQL itself.
 
 pub mod auth;
+pub mod daily;
 pub mod dto;
 pub mod export;
 pub mod jobs;

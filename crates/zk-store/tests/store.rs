@@ -386,7 +386,7 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
     }
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 7);
         let user = store.user_by_username("admin").unwrap().unwrap();
         assert_eq!(user.modified_at, user.created_at);
         assert_eq!(user.created_by, "system");
@@ -401,7 +401,7 @@ fn migration_v2_database_gains_audit_columns_with_backfill() {
         // Idempotent: reopening does not re-apply.
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 7);
     }
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(path.with_extension("db-wal"));
@@ -836,16 +836,18 @@ fn refinery_history_recorded_and_pre_refinery_v3_baselined() {
         store
             .create_user("admin", "hash", Role::Admin, "admin")
             .unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 7);
     }
     let rows = history(&path);
     assert_eq!(
         rows.iter().map(|row| row.0).collect::<Vec<_>>(),
-        vec![1, 2, 3, 4, 5]
+        vec![1, 2, 3, 4, 5, 6, 7]
     );
     assert_eq!(rows[2].1, "audit_columns");
     assert_eq!(rows[3].1, "pad_user_ids");
     assert_eq!(rows[4].1, "attendance_user_indexes");
+    assert_eq!(rows[5].1, "attendance_sort_index");
+    assert_eq!(rows[6].1, "attendance_daily_covering_index");
     assert!(rows.iter().all(|row| !row.2.is_empty()));
     // Simulate a pre-refinery v3 database (legacy marker only):
     // reopening must baseline the history without re-running SQL
@@ -857,7 +859,7 @@ fn refinery_history_recorded_and_pre_refinery_v3_baselined() {
     }
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 7);
         assert_eq!(store.user_count().unwrap(), 1);
         assert!(store.user_by_username("admin").unwrap().is_some());
     }
@@ -871,7 +873,7 @@ fn refinery_checksum_tamper_is_rejected() {
     remove_db_files(&path);
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 7);
     }
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -895,7 +897,7 @@ fn migration_v4_pads_user_ids_and_dedupes() {
     remove_db_files(&path);
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 7);
     }
     // Roll back to a v3-shaped database holding both code forms:
     // drop refinery history, mark legacy version 3, insert raw rows.
@@ -934,7 +936,7 @@ fn migration_v4_pads_user_ids_and_dedupes() {
         .unwrap();
     }
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 5);
+    assert_eq!(store.schema_version().unwrap(), 7);
     let (employees, total) = store.search_employees(None, 10, 0).unwrap();
     assert_eq!(
         total, 3,

@@ -9,31 +9,35 @@ use crate::store::like_pattern;
 impl PgStore {
     pub fn overview_stats(&self, today: &str, month: &str) -> StoreResult<OverviewStats> {
         let mut client = self.client()?;
-        let mut count =
-            |sql: &str, args: &[&(dyn postgres::types::ToSql + Sync)]| -> StoreResult<i64> {
-                Ok(client.query_one(sql, args)?.get::<_, i64>(0))
-            };
         let today_from = format!("{today} 00:00:00");
         let today_to = format!("{today} 23:59:59");
         let month_from = format!("{month}-01 00:00:00");
         let month_to = format!("{month}-31 23:59:59");
-        Ok(OverviewStats {
-            devices_total: count("SELECT COUNT(*) FROM devices", &[])?,
-            devices_online: count("SELECT COUNT(*) FROM devices WHERE status = 'online'", &[])?,
-            employees_total: count(
+        let dev_row = client.query_one(
+            "SELECT COUNT(*) AS total, \
+                    COUNT(*) FILTER (WHERE status = 'online') AS online \
+             FROM devices",
+            &[],
+        )?;
+        let employees_total: i64 = client
+            .query_one(
                 "SELECT COUNT(DISTINCT user_id_on_device) FROM employees",
                 &[],
-            )?,
-            punches_today: count(
-                "SELECT COUNT(*) FROM attendance_records \
-                 WHERE timestamp >= $1 AND timestamp <= $2",
-                &[&today_from, &today_to],
-            )?,
-            punches_this_month: count(
-                "SELECT COUNT(*) FROM attendance_records \
-                 WHERE timestamp >= $1 AND timestamp <= $2",
-                &[&month_from, &month_to],
-            )?,
+            )?
+            .get(0);
+        let punch_row = client.query_one(
+            "SELECT COUNT(*) AS this_month, \
+                    COUNT(*) FILTER (WHERE timestamp >= $3 AND timestamp <= $4) AS today \
+             FROM attendance_records \
+             WHERE timestamp >= $1 AND timestamp <= $2",
+            &[&month_from, &month_to, &today_from, &today_to],
+        )?;
+        Ok(OverviewStats {
+            devices_total: dev_row.get("total"),
+            devices_online: dev_row.get("online"),
+            employees_total,
+            punches_today: punch_row.get("today"),
+            punches_this_month: punch_row.get("this_month"),
         })
     }
 
@@ -90,26 +94,41 @@ impl PgStore {
     ) -> StoreResult<Vec<MonthlySummaryRow>> {
         let mut client = self.client()?;
         let pattern = search.map(like_pattern);
+        let mut conditions: Vec<String> =
+            vec!["a.timestamp >= $1".into(), "a.timestamp <= $2".into()];
+        let mut params: Vec<&(dyn postgres::types::ToSql + Sync)> = vec![&from, &to];
+        if let Some(ref uid) = user_id {
+            params.push(uid);
+            conditions.push(format!("a.user_id_on_device = ${}", params.len()));
+        }
+        if let Some(ref pat) = pattern {
+            params.push(pat);
+            let idx = params.len();
+            conditions.push(format!(
+                "(a.user_id_on_device ILIKE ${idx} ESCAPE '\\' \
+                  OR en.name ILIKE ${idx} ESCAPE '\\')"
+            ));
+        }
+        let where_clause = conditions.join(" AND ");
         let daily = client
             .query(
-                "SELECT a.user_id_on_device AS user_id, \
-                        (SELECT e.name FROM employees e \
-                          WHERE e.user_id_on_device = a.user_id_on_device \
-                            AND e.name <> '' LIMIT 1) AS user_name, \
-                        substr(a.timestamp, 1, 10) AS date, \
-                        MIN(a.timestamp) AS first_punch, \
-                        MAX(a.timestamp) AS last_punch, \
-                        COUNT(*) AS punch_count \
-                 FROM attendance_records a \
-                 WHERE a.timestamp >= $1 AND a.timestamp <= $2 \
-                   AND ($3::text IS NULL OR a.user_id_on_device = $3) \
-                   AND ($4::text IS NULL OR a.user_id_on_device ILIKE $4 ESCAPE '\\' \
-                        OR EXISTS (SELECT 1 FROM employees e2 \
-                                   WHERE e2.user_id_on_device = a.user_id_on_device \
-                                     AND e2.name ILIKE $4 ESCAPE '\\')) \
-                 GROUP BY a.user_id_on_device, substr(a.timestamp, 1, 10) \
-                 ORDER BY a.user_id_on_device, date",
-                &[&from, &to, &user_id, &pattern],
+                &format!(
+                    "SELECT a.user_id_on_device AS user_id, \
+                            en.name AS user_name, \
+                            substr(a.timestamp, 1, 10) AS date, \
+                            MIN(a.timestamp) AS first_punch, \
+                            MAX(a.timestamp) AS last_punch, \
+                            COUNT(*) AS punch_count \
+                     FROM attendance_records a \
+                     LEFT JOIN (SELECT DISTINCT ON (user_id_on_device) user_id_on_device, name \
+                                FROM employees WHERE name <> '' \
+                                ORDER BY user_id_on_device, modified_at DESC) en \
+                       ON en.user_id_on_device = a.user_id_on_device \
+                     WHERE {where_clause} \
+                     GROUP BY a.user_id_on_device, en.name, substr(a.timestamp, 1, 10) \
+                     ORDER BY a.user_id_on_device, date"
+                ),
+                &params,
             )?
             .iter()
             .map(|row| {
