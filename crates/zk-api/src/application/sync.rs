@@ -20,6 +20,7 @@ use std::time::Duration;
 use serde::Serialize;
 use zk_store::{AttendanceInsert, Store};
 
+use super::live::LiveHub;
 use crate::error::ApiError;
 use crate::ports::{DeviceGateway, ProgressReporter, ProgressUpdate};
 
@@ -114,6 +115,7 @@ pub struct SyncService {
     /// Days persisted per sync; 0 = all history.
     window_days: i64,
     user_id_width: usize,
+    live: Option<Arc<LiveHub>>,
     state: Mutex<HashMap<(String, u16), DeviceSyncState>>,
 }
 
@@ -124,6 +126,7 @@ impl SyncService {
         interval_secs: u64,
         window_days: i64,
         user_id_width: usize,
+        live: Option<Arc<LiveHub>>,
     ) -> Self {
         Self {
             gateway,
@@ -131,6 +134,7 @@ impl SyncService {
             interval_secs,
             window_days,
             user_id_width,
+            live,
             state: Mutex::new(HashMap::new()),
         }
     }
@@ -416,6 +420,9 @@ impl SyncService {
         mode: SyncMode,
         progress: &ProgressReporter,
     ) -> SyncDeviceResult {
+        // Pause background live capture for this device while syncing so
+        // ZKTeco terminals limited to 1-2 TCP sessions don't contend.
+        let _live_pause = self.live.as_ref().map(|hub| hub.pause_device(ip, port));
         let fail = |message: String| {
             let _ = self.store.record_sync(ip, port, Some(&message), actor);
             SyncDeviceResult {
@@ -610,6 +617,7 @@ mod tests {
             interval_secs: 0,
             window_days,
             user_id_width: 8,
+            live: None,
             state: Mutex::new(HashMap::new()),
         }
     }

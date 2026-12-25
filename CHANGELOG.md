@@ -6,7 +6,53 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Attendance query performance (`zk-store`, `zk-api`):
+  - Replaced per-row correlated employee-name subqueries in
+    `list_attendance` and `monthly_summary` with a single
+    deduplicated `LEFT JOIN` (SQLite & PostgreSQL).
+  - Switched `list_attendance` and `monthly_summary` to dynamic
+    `WHERE` clauses built only from active filters, and omitted
+    the `employees` join from `COUNT(*)` when no `search` term is
+    supplied.
+  - Combined `overview_stats` device and attendance scans into
+    single-pass aggregate queries (`FILTER (WHERE ...)` on
+    PostgreSQL, `CASE WHEN` on SQLite).
+  - Added migration V6 (`idx_attendance_ts_id` on
+    `attendance_records(timestamp DESC, id DESC)`) and V7
+    (`idx_attendance_ts_user` covering index on
+    `attendance_records(timestamp, user_id_on_device)`) on both
+    backends.
+  - Optimized `list_attendance` (unfiltered search) to paginate
+    `attendance_records` in a CTE before joining `employees`.
+  - Added a fast-path check in `timezone_middleware` to skip
+    `serde_json::Value` DOM parsing when responses carry no UTC
+    audit timestamp keys.
+  - Increased PostgreSQL `r2d2` connection pool (`max_size`
+    8 → 16, `min_idle` 1 → 2).
+
 ### Added
+- Optional background live capture (`ZK_AUTO_LIVE=on|true|1`,
+  default `off`): keeps shared realtime capture running for all
+  known devices (reconciled every 60s and started immediately on
+  probe/scan), persisting punches as `source = "live"` right as
+  employees check in. Shares the exact same session with SSE
+  `/api/v1/live` and automatically pauses/resumes per device
+  around `sync`/`backfill` to avoid ZKTeco TCP socket contention.
+  Includes runtime web toggle endpoints `GET/PUT /api/v1/live/auto`
+  (persisted to `zk-attendance.toml` under `[live]`, locked when
+  `ZK_AUTO_LIVE` is set in env) and a control card on the Live page.
+- Native shift-aware daily attendance endpoint
+  `GET /api/v1/reports/daily` (`from`, `to`, `ip`, `user_id`,
+  `search`, `schedule_type`, `shift_code`, `override_shift`,
+  `limit`, `offset`) backed by a zero-join covering-index query
+  (`daily_punches`) and Rust shift aggregation (`OFFICE` with
+  4-hour Saturday rule, `SHIFT_1`/`SHIFT_2`/`SHIFT_3` with
+  overnight pairing).
+- Optional `skip_total=true` (or `1`) query parameter on
+  `GET /api/v1/stored/attendance` so batch callers can skip
+  repeating `SELECT COUNT(*)` on subsequent pages (returns
+  `total: 0`).
 - Progress bars for long operations: probe/scan/sync/backfill/
   attendance download can run as async jobs
   (`POST /api/v1/jobs/...` → 202, poll `GET /api/v1/jobs/{id}`),

@@ -254,11 +254,38 @@ pub struct RestoreResponse {
 
 // ---- stored data ----
 
+/// `GET /api/v1/live/auto` response.
+#[derive(Debug, Serialize)]
+pub struct AutoLiveStatusResponse {
+    pub enabled: bool,
+    pub active_captures: usize,
+    pub locked: bool,
+    pub source: crate::config::DatabaseSource,
+}
+
+/// `PUT /api/v1/live/auto` body.
+#[derive(Debug, Deserialize)]
+pub struct SetAutoLiveRequest {
+    pub enabled: bool,
+}
+
 /// `GET /api/v1/stored/devices` response.
 #[derive(Debug, Serialize)]
 pub struct StoredDevicesResponse {
     pub count: usize,
     pub devices: Vec<StoredDevice>,
+}
+
+/// `GET /api/v1/reports/daily` response (one page plus total).
+#[derive(Debug, Serialize)]
+pub struct DailyReportResponse {
+    pub from: String,
+    pub to: String,
+    pub total: i64,
+    pub count: usize,
+    pub limit: u32,
+    pub offset: u32,
+    pub rows: Vec<super::daily::DailyAttendanceRow>,
 }
 
 /// `GET /api/v1/stored/attendance` response (one page plus total).

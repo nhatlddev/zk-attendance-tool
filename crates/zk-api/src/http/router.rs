@@ -82,6 +82,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/api-keys/{id}", any(handlers::api_key_by_id))
         .route("/api/v1/audit-log", any(handlers::audit_log))
         .route("/api/v1/live", any(handlers::live))
+        .route("/api/v1/live/auto", any(handlers::auto_live))
         .route("/api/v1/devices/sync", any(handlers::sync_devices))
         .route("/api/v1/devices/backfill", any(handlers::backfill_device))
         .route("/api/v1/devices/sync/status", any(handlers::sync_status))
@@ -101,6 +102,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/stats/overview", any(handlers::stats_overview))
         .route("/api/v1/stored/employees", any(handlers::stored_employees))
+        .route("/api/v1/reports/daily", any(handlers::daily_report))
         .route("/api/v1/reports/monthly", any(handlers::monthly_report))
         .route(
             "/api/v1/export/attendance.csv",

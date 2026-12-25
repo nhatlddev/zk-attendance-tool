@@ -169,8 +169,8 @@ impl PgStore {
         let settings = parse_url(url)?;
         let manager = PostgresConnectionManager::new(settings.config.clone(), tls_connector());
         let pool = r2d2_postgres::r2d2::Pool::builder()
-            .max_size(8)
-            .min_idle(Some(1))
+            .max_size(16)
+            .min_idle(Some(2))
             .connection_timeout(Duration::from_secs(10))
             .build(manager)
             .map_err(|err| {

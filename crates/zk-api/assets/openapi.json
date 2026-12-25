@@ -832,6 +832,80 @@
         ],
         "type": "object"
       },
+      "AutoLiveStatusResponse": {
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "active_captures": { "format": "int64", "type": "integer" },
+          "locked": { "type": "boolean" },
+          "source": { "enum": ["env", "config", "default"], "type": "string" }
+        },
+        "required": ["enabled", "active_captures", "locked", "source"],
+        "type": "object"
+      },
+      "SetAutoLiveRequest": {
+        "properties": {
+          "enabled": { "type": "boolean" }
+        },
+        "required": ["enabled"],
+        "type": "object"
+      },
+      "DailyAttendanceRow": {
+        "properties": {
+          "user_id_on_device": { "type": "string" },
+          "user_name": { "nullable": true, "type": "string" },
+          "work_date": { "type": "string" },
+          "shift": {
+            "enum": ["OFFICE", "SHIFT_1", "SHIFT_2", "SHIFT_3"],
+            "type": "string"
+          },
+          "shift_start": { "type": "string" },
+          "shift_end": { "type": "string" },
+          "crosses_midnight": { "type": "boolean" },
+          "check_in": { "type": "string" },
+          "check_out": { "nullable": true, "type": "string" },
+          "punch_count": { "format": "int64", "type": "integer" },
+          "break_minutes": { "format": "int64", "type": "integer" },
+          "work_minutes": { "format": "int64", "type": "integer" },
+          "late_minutes": { "format": "int64", "type": "integer" },
+          "early_leave_minutes": { "format": "int64", "type": "integer" },
+          "status": {
+            "enum": ["ON_TIME", "LATE", "EARLY_LEAVE", "LATE_AND_EARLY", "SINGLE_PUNCH"],
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id_on_device",
+          "work_date",
+          "shift",
+          "shift_start",
+          "shift_end",
+          "crosses_midnight",
+          "check_in",
+          "punch_count",
+          "break_minutes",
+          "work_minutes",
+          "late_minutes",
+          "early_leave_minutes",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DailyReportResponse": {
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "total": { "format": "int64", "type": "integer" },
+          "count": { "format": "int64", "type": "integer" },
+          "limit": { "format": "int64", "type": "integer" },
+          "offset": { "format": "int64", "type": "integer" },
+          "rows": {
+            "items": { "$ref": "#/components/schemas/DailyAttendanceRow" },
+            "type": "array"
+          }
+        },
+        "required": ["from", "to", "total", "count", "limit", "offset", "rows"],
+        "type": "object"
+      },
       "MonthlyReportResponse": {
         "properties": {
           "count": {
@@ -2909,6 +2983,172 @@
         "summary": "Realtime attendance trace (Server-Sent Events)"
       }
     },
+    "/api/v1/live/auto": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AutoLiveStatusResponse" }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Background auto-live status (viewer+)",
+        "tags": ["Live"]
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SetAutoLiveRequest" }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AutoLiveStatusResponse" }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Admin required"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Locked by ZK_AUTO_LIVE environment variable"
+          }
+        },
+        "summary": "Enable/disable background auto-live capture (admin)",
+        "tags": ["Live"]
+      }
+    },
+    "/api/v1/reports/daily": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Start date YYYY-MM-DD (default: 1st of current month)",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "description": "End date YYYY-MM-DD (default: today)",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "description": "Filter by device IP",
+            "in": "query",
+            "name": "ip",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "description": "Filter by exact employee code (normalized)",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "description": "Substring search on employee name or user_id",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "description": "Schedule mode: OFFICE or SHIFT",
+            "in": "query",
+            "name": "schedule_type",
+            "required": false,
+            "schema": { "enum": ["OFFICE", "SHIFT"], "type": "string" }
+          },
+          {
+            "description": "Filter resulting rows by shift code",
+            "in": "query",
+            "name": "shift_code",
+            "required": false,
+            "schema": { "enum": ["OFFICE", "SHIFT_1", "SHIFT_2", "SHIFT_3"], "type": "string" }
+          },
+          {
+            "description": "Force shift evaluation (user view)",
+            "in": "query",
+            "name": "override_shift",
+            "required": false,
+            "schema": { "enum": ["OFFICE", "SHIFT_1", "SHIFT_2", "SHIFT_3"], "type": "string" }
+          },
+          {
+            "description": "Page size 1-5000 (default 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": { "type": "integer" }
+          },
+          {
+            "description": "Page offset (default 0)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DailyReportResponse" }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Invalid parameters"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            },
+            "description": "Unauthorized"
+          }
+        },
+        "summary": "Shift-aware daily attendance report (viewer+)",
+        "tags": ["Reports"]
+      }
+    },
     "/api/v1/reports/monthly": {
       "get": {
         "parameters": [
@@ -3206,6 +3446,15 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Skip SELECT COUNT(*) and return total=0 when true or 1 (for subsequent batch pages)",
+            "in": "query",
+            "name": "skip_total",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {

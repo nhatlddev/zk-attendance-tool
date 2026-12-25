@@ -15,30 +15,35 @@ impl SqliteStore {
     /// timestamps use the same clock, so prefix matching is correct.
     pub fn overview_stats(&self, today: &str, month: &str) -> StoreResult<OverviewStats> {
         let conn = self.lock()?;
-        let count = |sql: &str, args: &[&str]| -> StoreResult<i64> {
-            Ok(conn.query_row(sql, rusqlite::params_from_iter(args), |row| row.get(0))?)
-        };
         let today_from = format!("{today} 00:00:00");
         let today_to = format!("{today} 23:59:59");
         let month_from = format!("{month}-01 00:00:00");
         let month_to = format!("{month}-31 23:59:59");
+        let (devices_total, devices_online): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'online' THEN 1 ELSE 0 END), 0) \
+             FROM devices",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let employees_total: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT user_id_on_device) FROM employees",
+            [],
+            |row| row.get(0),
+        )?;
+        let (punches_this_month, punches_today): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), \
+                    COALESCE(SUM(CASE WHEN timestamp >= ?3 AND timestamp <= ?4 THEN 1 ELSE 0 END), 0) \
+             FROM attendance_records \
+             WHERE timestamp >= ?1 AND timestamp <= ?2",
+            params![month_from, month_to, today_from, today_to],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
         Ok(OverviewStats {
-            devices_total: count("SELECT COUNT(*) FROM devices", &[])?,
-            devices_online: count("SELECT COUNT(*) FROM devices WHERE status = 'online'", &[])?,
-            employees_total: count(
-                "SELECT COUNT(DISTINCT user_id_on_device) FROM employees",
-                &[],
-            )?,
-            punches_today: count(
-                "SELECT COUNT(*) FROM attendance_records \
-                 WHERE timestamp >= ?1 AND timestamp <= ?2",
-                &[today_from.as_str(), today_to.as_str()],
-            )?,
-            punches_this_month: count(
-                "SELECT COUNT(*) FROM attendance_records \
-                 WHERE timestamp >= ?1 AND timestamp <= ?2",
-                &[month_from.as_str(), month_to.as_str()],
-            )?,
+            devices_total,
+            devices_online,
+            employees_total,
+            punches_today,
+            punches_this_month,
         })
     }
 
@@ -100,26 +105,40 @@ impl SqliteStore {
     ) -> StoreResult<Vec<MonthlySummaryRow>> {
         let conn = self.lock()?;
         let pattern = search.map(like_pattern);
-        let mut stmt = conn.prepare(
+        let mut conditions: Vec<String> =
+            vec!["a.timestamp >= ?1".into(), "a.timestamp <= ?2".into()];
+        let mut args: Vec<rusqlite::types::Value> =
+            vec![from.to_string().into(), to.to_string().into()];
+        if let Some(uid) = user_id {
+            args.push(uid.to_string().into());
+            conditions.push(format!("a.user_id_on_device = ?{}", args.len()));
+        }
+        if let Some(ref pat) = pattern {
+            args.push(pat.clone().into());
+            let idx = args.len();
+            conditions.push(format!(
+                "(a.user_id_on_device LIKE ?{idx} ESCAPE '\\' \
+                  OR en.name LIKE ?{idx} ESCAPE '\\')"
+            ));
+        }
+        let where_clause = conditions.join(" AND ");
+        let mut stmt = conn.prepare(&format!(
             "SELECT a.user_id_on_device AS user_id, \
-                    (SELECT e.name FROM employees e \
-                      WHERE e.user_id_on_device = a.user_id_on_device \
-                        AND e.name <> '' LIMIT 1) AS user_name, \
+                    en.name AS user_name, \
                     substr(a.timestamp, 1, 10) AS date, \
                     MIN(a.timestamp) AS first_punch, \
                     MAX(a.timestamp) AS last_punch, \
                     COUNT(*) AS punch_count \
              FROM attendance_records a \
-             WHERE a.timestamp >= ?1 AND a.timestamp <= ?2 \
-               AND (?3 IS NULL OR a.user_id_on_device = ?3) \
-               AND (?4 IS NULL OR a.user_id_on_device LIKE ?4 ESCAPE '\\' \
-                    OR EXISTS (SELECT 1 FROM employees e2 \
-                               WHERE e2.user_id_on_device = a.user_id_on_device \
-                                 AND e2.name LIKE ?4 ESCAPE '\\')) \
-             GROUP BY a.user_id_on_device, substr(a.timestamp, 1, 10) \
-             ORDER BY a.user_id_on_device, date",
-        )?;
-        let rows = stmt.query_map(params![from, to, user_id, pattern], |row| {
+             LEFT JOIN (SELECT user_id_on_device, MIN(name) AS name \
+                        FROM employees WHERE name <> '' \
+                        GROUP BY user_id_on_device) en \
+               ON en.user_id_on_device = a.user_id_on_device \
+             WHERE {where_clause} \
+             GROUP BY a.user_id_on_device, en.name, substr(a.timestamp, 1, 10) \
+             ORDER BY a.user_id_on_device, date"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |row| {
             Ok((
                 row.get::<_, String>("user_id")?,
                 row.get::<_, Option<String>>("user_name")?,

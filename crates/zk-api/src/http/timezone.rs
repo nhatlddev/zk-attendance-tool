@@ -164,6 +164,27 @@ fn parse_fixed_offset(raw: &str) -> Option<FixedOffset> {
     FixedOffset::east_opt(sign * (hours * 3600 + minutes * 60))
 }
 
+/// Fast-path scan: skip parsing/re-serializing the JSON DOM when the
+/// payload contains none of the UTC audit field keys.
+fn has_converted_field(bytes: &[u8]) -> bool {
+    const QUOTED_FIELDS: &[&[u8]] = &[
+        b"\"created_at\"",
+        b"\"modified_at\"",
+        b"\"last_used_at\"",
+        b"\"last_sync_at\"",
+        b"\"last_started_at\"",
+        b"\"last_finished_at\"",
+        b"\"first_seen\"",
+        b"\"last_seen\"",
+        b"\"expires_at\"",
+        b"\"recorded_at\"",
+        b"\"ts\"",
+    ];
+    QUOTED_FIELDS
+        .iter()
+        .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
+}
+
 /// Middleware: validate `X-Timezone` on API routes and convert
 /// timestamp fields in JSON responses. Non-JSON bodies (dashboard
 /// assets, CSV/XLSX export, SSE) pass through untouched; the live
@@ -193,6 +214,9 @@ pub async fn timezone_middleware(request: Request, next: Next) -> axum::response
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    if !has_converted_field(&bytes) {
+        return axum::response::Response::from_parts(parts, Body::from(bytes));
+    }
     let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
         return axum::response::Response::from_parts(parts, Body::from(bytes));
     };

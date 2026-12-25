@@ -21,6 +21,7 @@ mod reports;
 pub mod sqlite;
 mod users;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -36,6 +37,9 @@ use crate::model::{
 
 pub use backup::RestoreInfo;
 pub use postgres::{parse_url as parse_postgres_url, test_connection as test_postgres_connection};
+
+/// Raw `(user_id, timestamp)` punches paired with deduplicated employee names.
+pub type DailyPunches = (Vec<(String, String)>, HashMap<String, String>);
 
 /// Escape a user search term for a `LIKE ... ESCAPE '\'` pattern and
 /// wrap it in `%…%` for substring matching. Shared by both backends
@@ -226,6 +230,7 @@ impl Store {
     delegate!(list_employees, Vec<Employee>, device_ip: &str, device_port: u16);
     delegate!(insert_attendance, usize, records: &[AttendanceInsert], actor: &str);
     delegate!(list_attendance, (Vec<StoredAttendance>, i64), filter: &AttendanceFilter);
+    delegate!(daily_punches, DailyPunches, from: &str, to: &str, device_ip: Option<&str>, user_id: Option<&str>, search: Option<&str>);
     delegate!(attendance_count, i64,);
     delegate!(audit, (), actor: &str, action: &str, detail: &str);
     delegate!(list_audit, (Vec<AuditEntry>, i64), limit: u32, offset: u32);

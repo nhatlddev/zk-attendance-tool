@@ -8,6 +8,8 @@
 //! append an audit-log entry naming the actor.
 
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 use chrono::Datelike;
 use std::sync::Arc;
@@ -16,11 +18,12 @@ use zk_core::model::{DeviceInfo, RecordSource};
 use zk_core::net::{self, DEFAULT_PORT};
 use zk_store::{AttendanceFilter, AttendanceInsert, DeviceStatus, DeviceUpsert, Store};
 
+use super::daily::{self, ScheduleType, ShiftCode};
 use super::dto::{
-    AttendanceResponse, BackfillRequest, DeviceUserDto, EmployeesResponse, HealthResponse,
-    MonthlyReportResponse, OverviewResponse, ProbeRequest, ProbeResponse, RestoreResponse,
-    ScanResponse, StatusHistoryResponse, StoredAttendanceResponse, StoredDevicesResponse,
-    SyncRequest,
+    AttendanceResponse, AutoLiveStatusResponse, BackfillRequest, DailyReportResponse,
+    DeviceUserDto, EmployeesResponse, HealthResponse, MonthlyReportResponse, OverviewResponse,
+    ProbeRequest, ProbeResponse, RestoreResponse, ScanResponse, StatusHistoryResponse,
+    StoredAttendanceResponse, StoredDevicesResponse, SyncRequest,
 };
 use super::export;
 use super::jobs::{JobDevice, JobRegistry, JobSnapshot};
@@ -30,6 +33,7 @@ use super::sync::{
 };
 use super::user_id::{normalize_user_id, normalize_users, DEFAULT_USER_ID_WIDTH};
 use super::webhook::{WebhookConfig, WebhookNotifier};
+use crate::config::{save_auto_live, DatabaseSource};
 use crate::error::ApiError;
 use crate::ports::{DeviceGateway, ProgressReporter, ProgressUpdate};
 
@@ -55,6 +59,8 @@ pub struct DeviceService {
     sync: Arc<SyncService>,
     jobs: Arc<JobRegistry>,
     user_id_width: usize,
+    auto_live_source: Mutex<DatabaseSource>,
+    config_path: Option<PathBuf>,
 }
 
 /// Validated scan inputs.
@@ -72,6 +78,12 @@ pub struct DeviceServiceOptions {
     pub webhook: Option<WebhookConfig>,
     /// Zero-pad numeric employee codes to this width (0 = off).
     pub user_id_width: usize,
+    /// Keep realtime live capture running for every known device.
+    pub auto_live: bool,
+    /// Where `auto_live` came from (`Env` locks the web toggle).
+    pub auto_live_source: DatabaseSource,
+    /// Config file path used to persist runtime toggles (`None` in tests).
+    pub config_path: Option<PathBuf>,
 }
 
 impl Default for DeviceServiceOptions {
@@ -81,6 +93,9 @@ impl Default for DeviceServiceOptions {
             sync_days: DEFAULT_SYNC_DAYS,
             webhook: None,
             user_id_width: DEFAULT_USER_ID_WIDTH,
+            auto_live: false,
+            auto_live_source: DatabaseSource::Default,
+            config_path: None,
         }
     }
 }
@@ -107,6 +122,7 @@ impl DeviceService {
             Arc::clone(&store),
             webhook,
             options.user_id_width,
+            options.auto_live,
         ));
         let sync = Arc::new(SyncService::new(
             Arc::clone(&gateway),
@@ -114,6 +130,7 @@ impl DeviceService {
             options.sync_interval_secs,
             options.sync_days,
             options.user_id_width,
+            Some(Arc::clone(&live)),
         ));
         Self {
             gateway,
@@ -123,12 +140,59 @@ impl DeviceService {
             sync,
             jobs: Arc::new(JobRegistry::new()),
             user_id_width: options.user_id_width,
+            auto_live_source: Mutex::new(options.auto_live_source),
+            config_path: options.config_path,
         }
     }
 
-    /// Start background sync if configured (call inside tokio runtime).
+    pub fn auto_live_status(&self) -> AutoLiveStatusResponse {
+        let source = self
+            .auto_live_source
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or(DatabaseSource::Default);
+        AutoLiveStatusResponse {
+            enabled: self.live.auto_live_enabled(),
+            active_captures: self.live.active_captures(),
+            locked: source == DatabaseSource::Env,
+            source,
+        }
+    }
+
+    pub fn set_auto_live(
+        &self,
+        actor: &str,
+        enabled: bool,
+    ) -> Result<AutoLiveStatusResponse, ApiError> {
+        let source = self
+            .auto_live_source
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or(DatabaseSource::Default);
+        if source == DatabaseSource::Env {
+            return Err(ApiError::Conflict(
+                "auto_live is fixed by ZK_AUTO_LIVE environment variable".to_string(),
+            ));
+        }
+        if let Some(path) = &self.config_path {
+            save_auto_live(path, enabled)?;
+            if let Ok(mut guard) = self.auto_live_source.lock() {
+                *guard = DatabaseSource::Config;
+            }
+        }
+        self.live.set_auto_live(enabled);
+        self.audit(
+            actor,
+            "auto_live",
+            if enabled { "enabled" } else { "disabled" },
+        );
+        Ok(self.auto_live_status())
+    }
+
+    /// Start background sync and auto-live if configured (call inside tokio runtime).
     pub fn start_background(&self) {
         self.sync.start_background();
+        self.live.start_background();
     }
 
     /// Subscribe to a device's realtime stream (shared capture).
@@ -410,6 +474,7 @@ impl DeviceService {
         self.store
             .upsert_device(&device_upsert(&outcome.device), actor)?;
         self.store.upsert_employees(&ip, port, &users, actor)?;
+        self.live.ensure_background(&ip, port);
         self.audit(
             actor,
             "probe",
@@ -474,6 +539,7 @@ impl DeviceService {
         let outcome = self.gateway.scan(targets, progress)?;
         for device in &outcome.devices {
             self.store.upsert_device(&device_upsert(device), actor)?;
+            self.live.ensure_background(&device.ip, device.port);
         }
         self.audit(
             actor,
@@ -637,6 +703,7 @@ impl DeviceService {
         search: Option<&str>,
         limit: Option<&str>,
         offset: Option<&str>,
+        skip_total: bool,
     ) -> Result<StoredAttendanceResponse, ApiError> {
         let limit = parse_page_value(limit, "limit", DEFAULT_PAGE_LIMIT)?;
         if limit == 0 || limit > MAX_PAGE_LIMIT {
@@ -645,7 +712,7 @@ impl DeviceService {
             )));
         }
         let offset = parse_page_value(offset, "offset", 0)?;
-        let filter = attendance_filter(
+        let mut filter = attendance_filter(
             from,
             to,
             ip,
@@ -655,6 +722,7 @@ impl DeviceService {
             offset,
             self.user_id_width,
         )?;
+        filter.skip_total = skip_total;
         let (records, total) = self.store.list_attendance(&filter)?;
         Ok(StoredAttendanceResponse {
             total,
@@ -735,6 +803,102 @@ impl DeviceService {
         Ok(MonthlyReportResponse {
             month,
             count: rows.len(),
+            rows,
+        })
+    }
+
+    /// Shift-aware daily attendance summary, computed and paginated in Rust.
+    #[allow(clippy::too_many_arguments)]
+    pub fn daily_report(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+        ip: Option<&str>,
+        user_id: Option<&str>,
+        search: Option<&str>,
+        schedule_type: Option<&str>,
+        shift_code: Option<&str>,
+        override_shift: Option<&str>,
+        limit: Option<&str>,
+        offset: Option<&str>,
+    ) -> Result<DailyReportResponse, ApiError> {
+        let today = chrono::Local::now().date_naive();
+        let from_date = match from {
+            Some(raw) => parse_date(raw, "from")?,
+            None => today.with_day(1).unwrap_or(today),
+        };
+        let to_date = match to {
+            Some(raw) => parse_date(raw, "to")?,
+            None => today,
+        };
+        if from_date > to_date {
+            return Err(ApiError::bad_request("from must not be after to"));
+        }
+        let device_ip = ip.map(parse_ip).transpose()?;
+        let user_id = normalize_optional_user_id(user_id, self.user_id_width);
+        let search = normalize_optional_user_id(search, self.user_id_width);
+        let schedule_type = schedule_type
+            .map(|raw| {
+                ScheduleType::parse(raw).ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "invalid schedule_type: {raw} (expected OFFICE or SHIFT)"
+                    ))
+                })
+            })
+            .transpose()?;
+        let shift_filter = shift_code
+            .map(|raw| {
+                ShiftCode::parse(raw).ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "invalid shift_code: {raw} (expected OFFICE, SHIFT_1, SHIFT_2, or SHIFT_3)"
+                    ))
+                })
+            })
+            .transpose()?;
+        let override_shift = override_shift
+            .map(|raw| {
+                ShiftCode::parse(raw).ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "invalid override_shift: {raw} (expected OFFICE, SHIFT_1, SHIFT_2, or SHIFT_3)"
+                    ))
+                })
+            })
+            .transpose()?;
+        let limit = parse_page_value(limit, "limit", DEFAULT_PAGE_LIMIT)?;
+        if limit == 0 || limit > MAX_PAGE_LIMIT {
+            return Err(ApiError::bad_request(format!(
+                "limit must be between 1 and {MAX_PAGE_LIMIT}"
+            )));
+        }
+        let offset = parse_page_value(offset, "offset", 0)?;
+        let (fetch_from, fetch_to) = daily::fetch_bounds(from_date, to_date, schedule_type);
+        let (punches, names) = self.store.daily_punches(
+            &fetch_from,
+            &fetch_to,
+            device_ip.as_deref(),
+            user_id.as_deref(),
+            search.as_deref(),
+        )?;
+        let all_rows = daily::build_daily_rows(
+            punches,
+            &names,
+            from_date,
+            to_date,
+            schedule_type,
+            override_shift,
+            shift_filter,
+        );
+        let total = all_rows.len() as i64;
+        let start = (offset as usize).min(all_rows.len());
+        let end = start.saturating_add(limit as usize).min(all_rows.len());
+        let rows = all_rows[start..end].to_vec();
+        Ok(DailyReportResponse {
+            from: from_date.format("%Y-%m-%d").to_string(),
+            to: to_date.format("%Y-%m-%d").to_string(),
+            total,
+            count: rows.len(),
+            limit,
+            offset,
             rows,
         })
     }
@@ -867,6 +1031,15 @@ fn attendance_filter(
         search: normalize_optional_user_id(search, user_id_width),
         limit,
         offset,
+        skip_total: false,
+    })
+}
+
+/// `YYYY-MM-DD` -> validated calendar date.
+fn parse_date(raw: &str, name: &str) -> Result<chrono::NaiveDate, ApiError> {
+    let trimmed = raw.trim();
+    chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+        ApiError::bad_request(format!("invalid {name}: {trimmed} (expected YYYY-MM-DD)"))
     })
 }
 

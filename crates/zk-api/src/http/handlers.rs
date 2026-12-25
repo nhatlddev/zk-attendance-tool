@@ -37,7 +37,7 @@ use super::router::AppState;
 use super::timezone::ClientTimezone;
 use crate::application::dto::{
     BackfillRequest, CreateApiKeyRequest, CreateUserRequest, CredentialsRequest,
-    DatabaseChoiceRequest, ProbeRequest, StatusResponse, SyncRequest,
+    DatabaseChoiceRequest, ProbeRequest, SetAutoLiveRequest, StatusResponse, SyncRequest,
 };
 use crate::application::Principal;
 use crate::error::ApiError;
@@ -389,11 +389,20 @@ pub async fn stored_attendance(
             authenticate(&state, &headers).await?;
             require_method(&method, "GET")?;
             let params = parse_query(query.as_deref().unwrap_or_default())?;
-            let owned: Vec<Option<String>> =
-                ["from", "to", "ip", "user_id", "search", "limit", "offset"]
-                    .iter()
-                    .map(|name| param(&params, name).map(str::to_string))
-                    .collect();
+            let owned: Vec<Option<String>> = [
+                "from",
+                "to",
+                "ip",
+                "user_id",
+                "search",
+                "limit",
+                "offset",
+                "skip_total",
+            ]
+            .iter()
+            .map(|name| param(&params, name).map(str::to_string))
+            .collect();
+            let skip_total = matches!(owned[7].as_deref(), Some("true" | "1"));
             let devices = Arc::clone(&state.devices);
             let result = blocking(move || {
                 devices.stored_attendance(
@@ -404,6 +413,7 @@ pub async fn stored_attendance(
                     owned[4].as_deref(),
                     owned[5].as_deref(),
                     owned[6].as_deref(),
+                    skip_total,
                 )
             })
             .await?;
@@ -609,6 +619,42 @@ fn parse_page(raw: Option<&str>, name: &str, default: u32) -> Result<u32, ApiErr
 /// up (read-only). Browser `EventSource` cannot set headers, so
 /// clients authenticate via the session cookie or use fetch streaming
 /// with `Authorization: Bearer` (the docs page does the latter).
+/// `GET / PUT /api/v1/live/auto` — view (viewer+) or toggle (admin)
+/// background live capture across all known devices.
+pub async fn auto_live(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    render(
+        async {
+            match method.as_str() {
+                "GET" => {
+                    authenticate(&state, &headers).await?;
+                    let devices = Arc::clone(&state.devices);
+                    let result = blocking(move || Ok(devices.auto_live_status())).await?;
+                    Ok(Response::ok(result))
+                }
+                "PUT" => {
+                    let principal = authenticate_admin(&state, &headers).await?;
+                    let request: SetAutoLiveRequest = parse_body(&body)?;
+                    let devices = Arc::clone(&state.devices);
+                    let actor = principal.actor;
+                    let result =
+                        blocking(move || devices.set_auto_live(&actor, request.enabled)).await?;
+                    Ok(Response::ok(result))
+                }
+                _ => {
+                    authenticate(&state, &headers).await?;
+                    Err(ApiError::MethodNotAllowed("GET, PUT"))
+                }
+            }
+        }
+        .await,
+    )
+}
+
 pub async fn live(
     State(state): State<AppState>,
     method: Method,
@@ -971,6 +1017,54 @@ pub async fn stored_employees(
 }
 
 /// `GET /api/v1/reports/monthly?month=YYYY-MM&user_id=&search=`
+pub async fn daily_report(
+    State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    render(
+        async {
+            authenticate(&state, &headers).await?;
+            require_method(&method, "GET")?;
+            let params = parse_query(query.as_deref().unwrap_or_default())?;
+            let owned: Vec<Option<String>> = [
+                "from",
+                "to",
+                "ip",
+                "user_id",
+                "search",
+                "schedule_type",
+                "shift_code",
+                "override_shift",
+                "limit",
+                "offset",
+            ]
+            .iter()
+            .map(|name| param(&params, name).map(str::to_string))
+            .collect();
+            let devices = Arc::clone(&state.devices);
+            let result = blocking(move || {
+                devices.daily_report(
+                    owned[0].as_deref(),
+                    owned[1].as_deref(),
+                    owned[2].as_deref(),
+                    owned[3].as_deref(),
+                    owned[4].as_deref(),
+                    owned[5].as_deref(),
+                    owned[6].as_deref(),
+                    owned[7].as_deref(),
+                    owned[8].as_deref(),
+                    owned[9].as_deref(),
+                )
+            })
+            .await?;
+            Ok(Response::ok(result))
+        }
+        .await,
+    )
+}
+
 pub async fn monthly_report(
     State(state): State<AppState>,
     method: Method,
