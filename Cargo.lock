@@ -5783,7 +5783,10 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "tokio",
+ "zk-api",
  "zk-core",
+ "zk-store",
 ]
 
 [[package]]

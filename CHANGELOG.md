@@ -7,6 +7,31 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Desktop app (`zk-app`) now mirrors the web dashboard using the same
+  `zk-api` application layer in-process (no HTTP server, no webview):
+  - First-run setup wizard (language/theme, SQLite/PostgreSQL choice
+    with connection test, create first admin), login, role-gated
+    sidebar and pages, light/dark theme, and shared English/Vietnamese/
+    Simplified Chinese/Traditional Chinese locale tables.
+  - Dashboard pages: Overview, Devices (probe/scan/sync/backfill jobs
+    with progress and status history), Live (auto-live toggle and
+    realtime punch feed), Attendance (records, monthly summary with
+    per-day detail, daily report, CSV/XLSX export), Employees, and
+    Admin (users, API keys, SQLite backup/restore, system info, audit
+    log). Wide tables scroll horizontally at narrow window sizes.
+  - Blocking database/device work and RBAC checks run on a worker
+    thread; the idle dashboard no longer repaints, and toasts, pending
+    loads and running jobs schedule paints only while active.
+  - Polished native Ant Design visual design (zero extra dependencies,
+    no webview): custom crisp vector icon set (`ui/icons.rs`), real
+    SemiBold typography, collapsible sidebar (`236px` ↔ `68px`), header
+    theme/language/avatar controls, slide-over device details drawer and
+    confirmation modals with dimmed backdrops, underline tabs, pill
+    toggle switch for auto-live, pure-egui calendar date/month pickers,
+    code pills, status dots, styled table headers, and empty states.
+  - Lower CPU/RAM footprint: lazy CJK font loading (saves ~40–60 MB RAM
+    when running in Vietnamese/English), `multisampling: 0` with `vsync`,
+    and `lto = "thin"` / `strip = true` in the release profile.
 - Attendance query performance (`zk-store`, `zk-api`):
   - Replaced per-row correlated employee-name subqueries in
     `list_attendance` and `monthly_summary` with a single

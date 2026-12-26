@@ -63,3 +63,5 @@ all = { level = "deny", priority = -1 }
 
 [profile.release]
 opt-level = 2
+lto = "thin"
+strip = true
