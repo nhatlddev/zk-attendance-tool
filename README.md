@@ -31,8 +31,10 @@ contain both binaries with no runtime dependencies:
   # first run offers first-admin setup). API guide/test page: /docs
   ```
 
-- `zk-attendance-tool` — desktop GUI. Just launch it, set the scan
-  range, and click **Scan devices**.
+- `zk-attendance-tool` — native desktop dashboard. Launch it,
+  complete the first-run setup (language/theme, SQLite or PostgreSQL,
+  first admin) and you are signed in to the same Overview, Devices,
+  Live, Attendance, Employees and Admin pages as the web dashboard.
 
 ### Docker (server + dashboard)
 
@@ -73,14 +75,12 @@ reporting, [CHANGELOG.md](CHANGELOG.md) for release notes, and
 ## Features
 
 - **Network Scan** — CIDR / range / comma-separated IPs with optional `:port`; multi-threaded (1–256 threads); TCP 4370 handshake with automatic UDP fallback for legacy devices.
-- **Device Info** — Name, serial, firmware, platform, MAC, device clock, user / record / fingerprint / face counts.
-- **Historical Logs** — Full log download with employee-name lookup, 64-bit hash deduplication, filtering by keyword / device / date range / source.
-- **Live Trace** — Real-time punch capture via `live_capture`; optional pre-load of on-device history before streaming; auto-reconnect with exponential back-off.
-- **Audit Log** — Structured trace log (TRACE/INFO/WARN/ERROR) with per-entry `LogKind`; **log lines re-translate on language switch** because they are stored as `(LogKind, detail)`.
-- **Export** — CSV (UTF-8 BOM, Excel-friendly) and `.log` (plain text).
-- **Cache** — Auto-save/load `state.json` (devices, records, user names, logs, settings); retention limits 800 k records / 5 k log lines; background writer thread avoids UI jank.
-- **UI** — 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark / System theme; scalable font 0.80–1.60; persistent settings.
-- **API Server + Dashboard** — `zk-api`: embedded React + Ant Design web dashboard at `/` (source in `web/`) (overview, devices, live trace, attendance explorer with monthly summaries, Excel/CSV export, employee directory, admin screens) plus username/password login (Argon2) with admin/viewer roles, API keys, SQLite or PostgreSQL persistence of devices/employees/attendance (deduplicated), realtime trace over Server-Sent Events, scheduled/manual sync, device online/offline status + history, signed punch webhooks, audit log, embedded multilingual docs/test page and OpenAPI spec.
+- **Device Info** — Name, serial, firmware, platform, MAC, device clock, user / record / fingerprint / face counts, plus status history.
+- **Attendance Explorer** — Historical download with employee-name lookup and 64-bit hash deduplication; stored records with filters and paging; monthly summaries with per-day detail; shift-aware daily report; CSV and XLSX export.
+- **Live Trace** — Real-time punch capture via `live_capture`; optional background auto-live keeps capture active for all known devices; auto-reconnect with exponential back-off.
+- **Admin & Setup** — First-run wizard (SQLite or PostgreSQL with connection test, first admin), login with admin/viewer roles, users, API keys, SQLite backup/restore, system info and audit log.
+- **UI** — Native egui desktop app (no webview); 4 languages (Vietnamese, English, Simplified Chinese, Traditional Chinese); Light / Dark theme; persisted UI preferences.
+- **API Server + Dashboard** — `zk-api`: embedded React + Ant Design web dashboard at `/` (source in `web/`). The desktop app reuses the same `zk_api` application services in-process (no HTTP server), so both frontends share validation, RBAC, jobs and reports.
 
 Audit/system timestamps are stored in UTC; send `X-Timezone: Asia/Bangkok` to receive them in your timezone (punch times stay device-local).
 
@@ -98,14 +98,14 @@ zk-attendance-tool/          Cargo workspace (v0.2.0)
 │  ├─ zk-api/    # HTTP API server + dashboard, axum + auth (lib `zk_api` + bin `zk-api`, 59 tests)
 │  │   main.rs  · lib.rs  · config.rs  · error.rs
 │  │   http/  · application/  · ports/  · infrastructure/  · assets/ (built web UI + OpenAPI)
-│  └─ zk-app/    # GUI + i18n  (bin `zk-attendance-tool`)
-       main.rs · fonts.rs · theme.rs · state.rs
-       i18n/{mod,vi,en,zh_cn,zh_tw}.rs          (5 unit tests)
-       ui/{mod,toolbar,side_panel,devices,attendance,live,logs,settings,status}.rs
+│  └─ zk-app/    # native desktop GUI + i18n  (bin `zk-attendance-tool`)
+       main.rs · backend.rs · fonts.rs · state.rs · theme.rs
+       i18n/{mod,en,vi,zh_cn,zh_tw}.rs
+       ui/{mod,setup,login,overview,devices,live,attendance,employees,admin,widgets}.rs
 ```
 
-- **Domain layer (`zk-core`)** has zero GUI dependencies; communicates via `mpsc` channels sending `WorkerEvent` to the UI.
-- **UI layer (`zk-app`)** uses `eframe`/`egui` 0.32; loads Segoe UI + Microsoft YaHei / JhengHei / SimSun for CJK glyphs.
+- **Domain layer (`zk-core`)** has zero GUI/HTTP/SQL dependencies.
+- **Desktop layer (`zk-app`)** uses `eframe`/`egui` 0.32; a worker thread enforces RBAC and runs database/device work through the `zk_api` application services (`mpsc` commands/events between UI and worker); loads Segoe UI + Microsoft YaHei / JhengHei / SimSun for CJK glyphs.
 - **API layer (`zk-api`)** is layered `http (axum) → application → ports ← infrastructure`, with persistence behind the `zk-store` repository API; see [docs/architecture.md](docs/architecture.md) for the crate map, dependency rules, role matrix, and how to add an endpoint.
 
 ## Requirements
@@ -123,7 +123,7 @@ cargo run --release -p zk-app   # launch the desktop app
 cargo test --workspace          # 83 tests (5 i18n + 8 core + 11 store + 59 api)
 ```
 
-Default IP range is `172.16.1.0/24`; change it in the toolbar and click **Scan devices**.
+First launch opens the setup wizard: pick a language and theme, choose SQLite or PostgreSQL (with an optional connection test), and create the first admin account. The dashboard then opens with the Overview, Devices (scan/probe/sync/backfill), Live, Attendance, Employees and Admin pages. The default scan range is `172.16.1.0/24`; change it on the Devices page.
 
 ## HTTP API server (zk-api)
 

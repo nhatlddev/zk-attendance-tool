@@ -13,11 +13,16 @@ attendance platform) and phased plan live in
 | `zk-core`  | Domain + device infrastructure: model types, network-range parsing, scanning, device sessions, live capture. No GUI, no HTTP, no SQL. | `zkteco`, `serde`, `chrono`, … |
 | `zk-store` | Persistence adapter: SQLite **or** PostgreSQL schema, migrations, one repository API for users/sessions/API keys/devices/employees/attendance/audit. No HTTP, no device access. | `rusqlite` (bundled), `postgres` + `r2d2_postgres` + rustls, `serde`, `chrono` |
 | `zk-api`   | Interface: axum HTTP/JSON API server with auth/RBAC, embedded docs. Library (`zk_api`) + thin binary (`zk-api`). | `zk-core`, `zk-store`, `axum`, `tokio`, `argon2`, `sha2`, `getrandom`, `serde`, `chrono` |
-| `zk-app`   | Presentation: egui/eframe desktop GUI, i18n. Consumes `zk-core` `WorkerEvent`s over `mpsc` channels. | `zk-core`, `eframe`/`egui` |
+| `zk-app`   | Presentation: egui/eframe desktop GUI, i18n. Reuses the `zk-api` application layer in-process (auth/RBAC, device jobs, reports, setup) with no HTTP server. | `zk-core`, `zk-store`, `zk-api`, `eframe`/`egui`, `egui_extras`, `rfd`, `tokio`, `serde`, `serde_json`, `chrono` |
 
 `zk-core` must stay free of GUI, HTTP and SQL concerns so every
-frontend can share it. `zk-app` and `zk-api` must not depend on each
-other. A future `zk-cli` reuses the same application services.
+frontend can share it. `zk-app` embeds the `zk-api` `application`
+services directly (its own `worker` thread and a single-thread tokio
+runtime for background sync/live capture) instead of starting the
+axum server, so desktop and web share one set of authorisation and
+business rules. `zk-api` never depends on `zk-app`, and the desktop
+does not use `zk-api`'s `http` layer. A future `zk-cli` reuses the same
+application services.
 
 ## zk-api layering
 
@@ -383,11 +388,9 @@ application boundary.
 - **Store tests** (`crates/zk-store/tests/store.rs`): CRUD,
   uniqueness conflicts, session cascade, device upsert semantics,
   attendance dedup/filter/paging, migration idempotence on a file DB.
-- **CI** (`.github/workflows/ci.yml`): fmt/clippy for `zk-api` and
-  `zk-store`, clippy for `zk-core`, tests for the three non-GUI
-  crates. The whole workspace (incl. `zk-app`) is rustfmt- and
-  clippy-clean; `zk-app` stays out of CI only because of GUI system
-  dependencies on the runner.
+- **CI** (`.github/workflows/ci.yml`): frontend checks, workspace
+  `cargo fmt --all -- --check`, clippy (warnings denied) and tests
+  (incl. `zk-app` and the PostgreSQL backend).
 - Workspace lints (`[workspace.lints]`): `unsafe_code = "forbid"` and
   `clippy::all = "deny"`, inherited by every crate
   (`[lints] workspace = true`).
